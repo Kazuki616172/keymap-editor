@@ -1,0 +1,35 @@
+# Windows / macOS / Linux 版をそれぞれの OS 上でビルドする。
+# 「Actions」タブから手動実行するか、v1.0.0 のようなタグを push すると動く。
+# できたファイルは実行結果ページの「Artifacts」からダウンロードできる。
+name: Build desktop app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false   # コード署名なしでビルド
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keymap-editor-${{ runner.os }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.AppImage
+          if-no-files-found: error

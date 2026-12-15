@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keymap Editor</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">⌨</span> Keymap Editor</div>
+    <div class="device" id="deviceInfo">
+      <span class="dot" id="statusDot"></span>
+      <span id="deviceName">未接続</span>
+      <span class="muted" id="deviceMeta"></span>
+    </div>
+    <div class="actions">
+      <button id="btnConnect" class="primary">キーボードを接続</button>
+      <button id="btnDemo">デモ</button>
+      <div class="menu">
+        <button id="btnMenu" aria-haspopup="true" title="その他">⋯</button>
+        <div class="menu-list" id="menuList" hidden>
+          <button data-action="loadDef">配列定義(JSON)を読み込む…</button>
+          <button data-action="export">キーマップを書き出す (.json)</button>
+          <button data-action="import">キーマップを読み込む (.json)…</button>
+          <button data-action="exportC">QMK keymap.c 形式でコピー</button>
+          <hr>
+          <button data-action="forgetDef">この機種の配列定義を削除</button>
+          <button data-action="reset" class="danger">キーマップを初期状態に戻す</button>
+          <button data-action="disconnect">切断</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- 未接続時 -->
+    <section id="welcome" class="welcome">
+      <h1>キーボードを USB で接続してください</h1>
+      <p>QMK + VIA 対応ファームウェアを書き込んだ Pro Micro（ATmega32U4）などのキーボードを認識し、配列をそのまま画面に表示します。</p>
+      <ol>
+        <li>キーボードを PC に接続</li>
+        <li id="stepConnect">上の <b>「キーボードを接続」</b> を押し、一覧から選択（初回のみ。次回からは挿すだけで自動認識）</li>
+        <li>画面のキーをクリック → 下のパレットから割り当てたいキーをクリック（ドラッグ＆ドロップでも可）</li>
+      </ol>
+      <p class="muted" id="hidSupport"></p>
+      <p><button id="btnDemo2">実機なしでデモを試す</button></p>
+    </section>
+
+    <!-- 編集画面 -->
+    <section id="editor" hidden>
+      <div class="toolbar">
+        <div class="layers" id="layerTabs"></div>
+        <div class="spacer"></div>
+        <div id="layoutOptions" class="layout-options"></div>
+        <label class="toggle" title="キーを押すと画面上で光ります（配線・マトリクスの確認に）">
+          <input type="checkbox" id="chkTester"> キーテスト
+        </label>
+      </div>
+
+      <div class="kb-wrap">
+        <div id="kb" class="kb"></div>
+      </div>
+
+      <div class="inspector" id="inspector">
+        <div class="insp-pos" id="inspPos">キーをクリックして選択</div>
+        <div class="insp-edit">
+          <input id="inspExpr" spellcheck="false" placeholder="例: KC_A / LT(1, KC_SPC) / LCTL_T(KC_ESC) / MO(2)" disabled>
+          <button id="inspApply" disabled>適用</button>
+          <button id="inspTrns" disabled title="下のレイヤーのキーをそのまま使う">▽ 透過</button>
+          <button id="inspNone" disabled title="何もしない">✕ 無効</button>
+        </div>
+        <div class="insp-hint muted" id="inspHint">キーを別のキーへドラッグすると入れ替えられます。Delete キーで無効化、Esc で選択解除。</div>
+      </div>
+
+      <div class="palette">
+        <nav class="tabs" id="paletteTabs"></nav>
+        <div class="tab-body" id="paletteBody"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 配列定義が見つからないときのダイアログ -->
+  <dialog id="defDialog">
+    <form method="dialog" class="def-form">
+      <h2>このキーボードの配列定義が見つかりません</h2>
+      <p id="defDevice" class="muted"></p>
+      <p>VIA 用の配列定義 JSON（<code>vendorId / productId / matrix / layouts.keymap</code> を含むファイル）を読み込んでください。<br>一度読み込むとブラウザに保存され、次回から自動で認識します。</p>
+      <div class="drop" id="defDrop">
+        ここに JSON ファイルをドロップ<br>
+        <span class="muted">または</span><br>
+        <button type="button" id="defPick">ファイルを選択…</button>
+      </div>
+      <details>
+        <summary>定義ファイルが無い場合：行×列のグリッドで仮表示する</summary>
+        <div class="grid-form">
+          行 <input type="number" id="gridRows" min="1" max="32" value="4">
+          × 列 <input type="number" id="gridCols" min="1" max="32" value="12">
+          <button type="button" id="gridMake">グリッドで表示</button>
+        </div>
+        <p class="muted">QMK のキーボード設定（keyboard.json の matrix_pins）と同じ行数・列数を入れてください。</p>
+      </details>
+      <menu><button value="cancel">キャンセル</button></menu>
+    </form>
+  </dialog>
+
+  <input type="file" id="fileInput" accept=".json,application/json" hidden>
+  <div id="progress" class="progress" hidden><div class="bar" id="progressBar"></div><span id="progressText"></span></div>
+  <div id="toast" class="toast"></div>
+
+  <script src="js/keycodes.js"></script>
+  <script src="js/kle.js"></script>
+  <script src="js/via.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
