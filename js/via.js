@@ -35,6 +35,10 @@ const VIA = {
   },
 };
 
+// 翻訳（i18n.js があればそれを使う）
+const trv = (key, vars, ja) => (typeof I18N !== 'undefined' ? I18N.t(key, vars)
+  : ja.replace(/\{(\w+)\}/g, (_, k) => (vars && k in vars ? vars[k] : '')));
+
 class ViaDevice {
   constructor(hid) {
     this.hid = hid;
@@ -69,12 +73,12 @@ class ViaDevice {
     const run = () => new Promise((resolve, reject) => {
       const buf = new Uint8Array(VIA.REPORT_SIZE);
       buf.set(bytes);
-      const timer = setTimeout(() => { this._pending = null; reject(new Error('キーボードからの応答がありません')); }, 1500);
+      const timer = setTimeout(() => { this._pending = null; reject(new Error(trv('via.noResponse', null, 'キーボードからの応答がありません'))); }, 1500);
       this._pending = data => {
         clearTimeout(timer);
         if (raw) resolve(data);
-        else if (data[0] === VIA.CMD.UNHANDLED) reject(new Error(`このファームウェアは命令 0x${bytes[0].toString(16)} に未対応です`));
-        else if (data[0] !== bytes[0]) reject(new Error('想定外の応答を受信しました'));
+        else if (data[0] === VIA.CMD.UNHANDLED) reject(new Error(trv('via.unhandled', { cmd: bytes[0].toString(16) }, 'このファームウェアは命令 0x{cmd} に未対応です')));
+        else if (data[0] !== bytes[0]) reject(new Error(trv('via.unexpected', null, '想定外の応答を受信しました')));
         else resolve(data);
       };
       this.hid.sendReport(0, buf).catch(err => { clearTimeout(timer); this._pending = null; reject(err); });
@@ -146,7 +150,7 @@ class ViaDevice {
   async readVialDefinition(onProgress) {
     const d = await this.vialCommand(VIA.VIAL.GET_SIZE);
     const size = (d[0] | (d[1] << 8) | (d[2] << 16) | (d[3] << 24)) >>> 0;
-    if (!size || size > 256 * 1024) throw new Error(`配列定義のサイズが不正です (${size} バイト)`);
+    if (!size || size > 256 * 1024) throw new Error(trv('via.badSize', { size }, '配列定義のサイズが不正です ({size} バイト)'));
     const buf = new Uint8Array(size);
     const blocks = Math.ceil(size / VIA.REPORT_SIZE);
     for (let b = 0; b < blocks; b++) {
@@ -196,7 +200,7 @@ class ViaDevice {
  * デモ用の仮想キーボード（実機なしで画面の動作を試すため）
  * ------------------------------------------------------------------ */
 const DEMO_DEFINITION = {
-  name: 'Demo Split 42 (仮想キーボード)',
+  name: 'Demo Split 42',
   vendorId: '0xFEED',
   productId: '0xDE42',
   matrix: { rows: 8, cols: 6 },
@@ -279,7 +283,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 /** xz 形式のデータを展開（js/vendor/xz-decompress.min.js を使用） */
 async function xzDecompress(bytes) {
   const lib = (typeof window !== 'undefined' && window['xz-decompress']) || null;
-  if (!lib) throw new Error('xz 展開ライブラリが読み込まれていません');
+  if (!lib) throw new Error(trv('via.noXz', null, 'xz 展開ライブラリが読み込まれていません'));
   const stream = new lib.XzReadableStream(new Blob([bytes]).stream());
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }

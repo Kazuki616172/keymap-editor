@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="default">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,27 +7,32 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+  <!-- 壁紙（背景）と、それを控えめにする半透明レイヤー -->
+  <div id="wallpaper" class="wallpaper" aria-hidden="true"></div>
+  <div id="wallDim" class="wall-dim" aria-hidden="true"></div>
+
   <header class="topbar">
     <div class="brand"><span class="logo">⌨</span> Keymap Editor</div>
     <div class="device" id="deviceInfo">
       <span class="dot" id="statusDot"></span>
-      <span id="deviceName">未接続</span>
+      <span id="deviceName" data-i18n="notConnected">未接続</span>
       <span class="muted" id="deviceMeta"></span>
     </div>
     <div class="actions">
-      <button id="btnConnect" class="primary">キーボードを接続</button>
-      <button id="btnDemo">デモ</button>
+      <button id="btnConnect" class="primary" data-i18n="connect">キーボードを接続</button>
+      <button id="btnDemo" data-i18n="demo">デモ</button>
+      <button id="btnSettings" class="icon" data-i18n-title="settings" title="設定">⚙</button>
       <div class="menu">
-        <button id="btnMenu" aria-haspopup="true" title="その他">⋯</button>
+        <button id="btnMenu" class="icon" aria-haspopup="true" data-i18n-title="more" title="その他">⋯</button>
         <div class="menu-list" id="menuList" hidden>
-          <button data-action="loadDef">配列定義(JSON)を読み込む…</button>
-          <button data-action="export">キーマップを書き出す (.json)</button>
-          <button data-action="import">キーマップを読み込む (.json)…</button>
-          <button data-action="exportC">QMK keymap.c 形式でコピー</button>
+          <button data-action="loadDef" data-i18n="menu.loadDef">配列定義(JSON)を読み込む…</button>
+          <button data-action="export" data-i18n="menu.export">キーマップを書き出す (.json)</button>
+          <button data-action="import" data-i18n="menu.import">キーマップを読み込む (.json)…</button>
+          <button data-action="exportC" data-i18n="menu.exportC">QMK keymap.c 形式でコピー</button>
           <hr>
-          <button data-action="forgetDef">この機種の配列定義を削除</button>
-          <button data-action="reset" class="danger">キーマップを初期状態に戻す</button>
-          <button data-action="disconnect">切断</button>
+          <button data-action="forgetDef" data-i18n="menu.forgetDef">この機種の配列定義を削除</button>
+          <button data-action="reset" class="danger" data-i18n="menu.reset">キーマップを初期状態に戻す</button>
+          <button data-action="disconnect" data-i18n="menu.disconnect">切断</button>
         </div>
       </div>
     </div>
@@ -36,16 +41,15 @@
   <main>
     <!-- 未接続時 -->
     <section id="welcome" class="welcome">
-      <h1>キーボードを USB で接続してください</h1>
-      <p>QMK + VIA / Vial 対応ファームウェアを書き込んだ Pro Micro（ATmega32U4）などのキーボードを認識し、配列をそのまま画面に表示します。<br>
-      Vial のキーボードは、配列データをキーボード自身から読み込むので、初めて挿す機種でもすぐ表示できます。</p>
+      <h1 data-i18n="welcome.title">キーボードを USB で接続してください</h1>
+      <p data-i18n-html="welcome.lead"></p>
       <ol>
-        <li>キーボードを PC に接続</li>
-        <li id="stepConnect">上の <b>「キーボードを接続」</b> を押し、一覧から選択（初回のみ。次回からは挿すだけで自動認識）</li>
-        <li>画面のキーをクリック → 下のパレットから割り当てたいキーをクリック（ドラッグ＆ドロップでも可）</li>
+        <li data-i18n="welcome.step1">キーボードを PC に接続</li>
+        <li id="stepConnect"></li>
+        <li data-i18n="welcome.step3"></li>
       </ol>
       <p class="muted" id="hidSupport"></p>
-      <p><button id="btnDemo2">実機なしでデモを試す</button></p>
+      <p><button id="btnDemo2" data-i18n="welcome.demo">実機なしでデモを試す</button></p>
     </section>
 
     <!-- 編集画面 -->
@@ -54,8 +58,8 @@
         <div class="layers" id="layerTabs"></div>
         <div class="spacer"></div>
         <div id="layoutOptions" class="layout-options"></div>
-        <label class="toggle" title="キーを押すと画面上で光ります（配線・マトリクスの確認に）">
-          <input type="checkbox" id="chkTester"> キーテスト
+        <label class="toggle" data-i18n-title="tester.title">
+          <input type="checkbox" id="chkTester"> <span data-i18n="tester">キーテスト</span>
         </label>
       </div>
 
@@ -64,14 +68,17 @@
       </div>
 
       <div class="inspector" id="inspector">
-        <div class="insp-pos" id="inspPos">キーをクリックして選択</div>
-        <div class="insp-edit">
-          <input id="inspExpr" spellcheck="false" placeholder="例: KC_A / LT(1, KC_SPC) / LCTL_T(KC_ESC) / MO(2)" disabled>
-          <button id="inspApply" disabled>適用</button>
-          <button id="inspTrns" disabled title="下のレイヤーのキーをそのまま使う">▽ 透過</button>
-          <button id="inspNone" disabled title="何もしない">✕ 無効</button>
+        <div class="insp-info">
+          <div class="insp-cap" id="inspCap"></div>
+          <div class="insp-pos" id="inspPos"></div>
         </div>
-        <div class="insp-hint muted" id="inspHint">キーを別のキーへドラッグすると入れ替えられます。Delete キーで無効化、Esc で選択解除。</div>
+        <div class="insp-edit">
+          <input id="inspExpr" spellcheck="false" data-i18n-placeholder="insp.placeholder" disabled>
+          <button id="inspApply" data-i18n="apply" disabled>適用</button>
+          <button id="inspTrns" data-i18n="trns" data-i18n-title="trns.title" disabled>▽ 透過</button>
+          <button id="inspNone" data-i18n="none" data-i18n-title="none.title" disabled>✕ 無効</button>
+        </div>
+        <div class="insp-hint muted" id="inspHint"></div>
       </div>
 
       <div class="palette">
@@ -84,43 +91,70 @@
   <!-- 配列定義が見つからないときのダイアログ -->
   <dialog id="defDialog">
     <form method="dialog" class="def-form">
-      <h2>このキーボードの配列定義が見つかりません</h2>
+      <h2 data-i18n="def.title"></h2>
       <p id="defDevice" class="muted"></p>
-      <p>VIA 用の配列定義 JSON（<code>vendorId / productId / matrix / layouts.keymap</code> を含むファイル）を読み込んでください。<br>一度読み込むとブラウザに保存され、次回から自動で認識します。</p>
-      <p class="muted">ファームウェアを Vial にすると、配列データがキーボードに内蔵されるため、このファイルは不要になります。</p>
+      <p data-i18n-html="def.body"></p>
+      <p class="muted" data-i18n="def.vialNote"></p>
       <div class="drop" id="defDrop">
-        ここに JSON ファイルをドロップ<br>
-        <span class="muted">または</span><br>
-        <button type="button" id="defPick">ファイルを選択…</button>
+        <span data-i18n-html="def.drop"></span><br>
+        <button type="button" id="defPick" data-i18n="def.pick">ファイルを選択…</button>
       </div>
       <details>
-        <summary>定義ファイルが無い場合：行×列のグリッドで仮表示する</summary>
+        <summary data-i18n="def.grid"></summary>
         <div class="grid-form">
-          行 <input type="number" id="gridRows" min="1" max="32" value="4">
-          × 列 <input type="number" id="gridCols" min="1" max="32" value="12">
-          <button type="button" id="gridMake">グリッドで表示</button>
+          <span data-i18n="def.rows">行</span> <input type="number" id="gridRows" min="1" max="32" value="4">
+          <span data-i18n="def.cols">× 列</span> <input type="number" id="gridCols" min="1" max="32" value="12">
+          <button type="button" id="gridMake" data-i18n="def.gridMake">グリッドで表示</button>
         </div>
-        <p class="muted">QMK のキーボード設定（keyboard.json の matrix_pins）と同じ行数・列数を入れてください。</p>
+        <p class="muted" data-i18n="def.gridNote"></p>
       </details>
-      <menu><button value="cancel">キャンセル</button></menu>
+      <menu><button value="cancel" data-i18n="cancel">キャンセル</button></menu>
     </form>
   </dialog>
 
   <!-- Vial のロック解除（画面のキーが見えるよう、モーダルにしない） -->
   <dialog id="unlockDialog" class="unlock">
-    <h3>🔒 キーボードのロック解除</h3>
+    <h3 data-i18n="unlock.title"></h3>
     <p id="unlockWhy"></p>
-    <p>キーボードの次のキーを <b>同時に押し続けて</b> ください（画面上ではオレンジ色に光っています）。</p>
+    <p data-i18n-html="unlock.body"></p>
     <p class="unlock-keys" id="unlockKeys"></p>
     <div class="unlock-progress"><div id="unlockBar"></div></div>
     <p class="muted" id="unlockState"></p>
-    <menu><button type="button" id="unlockCancel">キャンセル</button></menu>
+    <menu><button type="button" id="unlockCancel" data-i18n="cancel">キャンセル</button></menu>
+  </dialog>
+
+  <!-- 設定 -->
+  <dialog id="setDialog" class="settings">
+    <form method="dialog">
+      <h2 data-i18n="set.title">設定</h2>
+      <div class="set-row">
+        <label for="setLang" data-i18n="set.lang">言語 / Language</label>
+        <select id="setLang"></select>
+      </div>
+      <h3 data-i18n="set.wallpaper">背景</h3>
+      <div class="wp-grid" id="wpGrid"></div>
+      <div class="wp-custom">
+        <button type="button" id="wpPick" data-i18n="set.pickImage">画像を選択…</button>
+        <button type="button" id="wpRemove" data-i18n="set.removeImage">画像を削除</button>
+        <span class="muted" data-i18n="set.imageNote"></span>
+      </div>
+      <div class="set-row">
+        <label for="setDim" data-i18n="set.dim">背景を控えめにする</label>
+        <input type="range" id="setDim" min="0" max="0.85" step="0.05">
+      </div>
+      <label class="set-check">
+        <input type="checkbox" id="setAdvance"> <span data-i18n="set.advance"></span>
+      </label>
+      <menu><button value="close" class="primary" data-i18n="set.close">閉じる</button></menu>
+    </form>
   </dialog>
 
   <input type="file" id="fileInput" accept=".json,application/json" hidden>
+  <input type="file" id="imageInput" accept="image/*" hidden>
   <div id="progress" class="progress" hidden><div class="bar" id="progressBar"></div><span id="progressText"></span></div>
   <div id="toast" class="toast"></div>
 
+  <script src="js/i18n.js"></script>
   <script src="js/keycodes.js"></script>
   <script src="js/kle.js"></script>
   <script src="js/vendor/xz-decompress.min.js"></script>
