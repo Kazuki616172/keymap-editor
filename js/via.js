@@ -17,7 +17,17 @@ const VIA = {
     DYNAMIC_KEYMAP_GET_LAYER_COUNT: 0x11,
     DYNAMIC_KEYMAP_GET_BUFFER: 0x12,
     DYNAMIC_KEYMAP_SET_BUFFER: 0x13,
+    VIAL_PREFIX: 0xfe,
     UNHANDLED: 0xff,
+  },
+  // Vial 拡張命令（0xFE の次のバイト）
+  VIAL: {
+    GET_KEYBOARD_ID: 0x00,
+    GET_SIZE: 0x01,
+    GET_DEFINITION: 0x02,
+    GET_UNLOCK_STATUS: 0x05,
+    UNLOCK_START: 0x06,
+    UNLOCK_POLL: 0x07,
   },
   KB_VALUE: { UPTIME: 0x01, LAYOUT_OPTIONS: 0x02, SWITCH_MATRIX_STATE: 0x03 },
   isViaDevice(d) {
@@ -51,15 +61,19 @@ class ViaDevice {
     try { if (this.hid.opened) await this.hid.close(); } catch (_) { /* 切断済み */ }
   }
 
-  /** コマンドを1つ送り、応答を待つ（同時に1つだけ実行されるよう直列化） */
-  command(bytes) {
+  /**
+   * コマンドを1つ送り、応答を待つ（同時に1つだけ実行されるよう直列化）。
+   * raw: Vial の命令は応答の先頭バイトを命令番号で上書きしないので、そのまま返す
+   */
+  command(bytes, { raw = false } = {}) {
     const run = () => new Promise((resolve, reject) => {
       const buf = new Uint8Array(VIA.REPORT_SIZE);
       buf.set(bytes);
       const timer = setTimeout(() => { this._pending = null; reject(new Error('キーボードからの応答がありません')); }, 1500);
       this._pending = data => {
         clearTimeout(timer);
-        if (data[0] === VIA.CMD.UNHANDLED) reject(new Error(`このファームウェアは命令 0x${bytes[0].toString(16)} に未対応です`));
+        if (raw) resolve(data);
+        else if (data[0] === VIA.CMD.UNHANDLED) reject(new Error(`このファームウェアは命令 0x${bytes[0].toString(16)} に未対応です`));
         else if (data[0] !== bytes[0]) reject(new Error('想定外の応答を受信しました'));
         else resolve(data);
       };
@@ -112,6 +126,56 @@ class ViaDevice {
   async resetKeymap() {
     await this.command([VIA.CMD.DYNAMIC_KEYMAP_RESET]);
   }
+  /* ---------- Vial ---------- */
+  vialCommand(sub, ...args) {
+    return this.command([VIA.CMD.VIAL_PREFIX, sub, ...args], { raw: true });
+  }
+
+  /** Vial ファームウェアなら { protocol, uid } を、そうでなければ null を返す */
+  async getVialInfo() {
+    let d;
+    try { d = await this.vialCommand(VIA.VIAL.GET_KEYBOARD_ID); } catch (_) { return null; }
+    if (d[0] === VIA.CMD.UNHANDLED) return null; // 普通の VIA ファームウェアは「未対応」と返す
+    const protocol = (d[0] | (d[1] << 8) | (d[2] << 16) | (d[3] << 24)) >>> 0;
+    if (protocol === 0 || protocol > 1000) return null;
+    const uid = [...d.slice(4, 12)].reverse().map(b => b.toString(16).padStart(2, '0')).join('');
+    return { protocol, uid };
+  }
+
+  /** キーボード内に保存されている配列定義（xz 圧縮 JSON）を読み出して展開する */
+  async readVialDefinition(onProgress) {
+    const d = await this.vialCommand(VIA.VIAL.GET_SIZE);
+    const size = (d[0] | (d[1] << 8) | (d[2] << 16) | (d[3] << 24)) >>> 0;
+    if (!size || size > 256 * 1024) throw new Error(`配列定義のサイズが不正です (${size} バイト)`);
+    const buf = new Uint8Array(size);
+    const blocks = Math.ceil(size / VIA.REPORT_SIZE);
+    for (let b = 0; b < blocks; b++) {
+      const chunk = await this.vialCommand(VIA.VIAL.GET_DEFINITION, b & 0xff, (b >> 8) & 0xff, (b >> 16) & 0xff, (b >>> 24) & 0xff);
+      const off = b * VIA.REPORT_SIZE;
+      buf.set(chunk.slice(0, Math.min(VIA.REPORT_SIZE, size - off)), off);
+      if (onProgress) onProgress((b + 1) / blocks);
+    }
+    const text = new TextDecoder().decode(await xzDecompress(buf));
+    return JSON.parse(text);
+  }
+
+  /** ロック状態と、解除のために押すキーの一覧 */
+  async getUnlockStatus() {
+    const d = await this.vialCommand(VIA.VIAL.GET_UNLOCK_STATUS);
+    const keys = [];
+    for (let i = 2; i + 1 < VIA.REPORT_SIZE; i += 2) {
+      if (d[i] === 0xff || d[i + 1] === 0xff) break;
+      keys.push({ row: d[i], col: d[i + 1] });
+    }
+    return { unlocked: d[0] === 1, inProgress: d[1] === 1, keys };
+  }
+  async unlockStart() { await this.vialCommand(VIA.VIAL.UNLOCK_START); }
+  /** 解除の進み具合（counter が 0 に近づくと解除） */
+  async unlockPoll() {
+    const d = await this.vialCommand(VIA.VIAL.UNLOCK_POLL);
+    return { unlocked: d[0] === 1, inProgress: d[1] === 1, counter: d[2] };
+  }
+
   /** 現在押されているキー（スイッチマトリクスの状態）を取得 */
   async getMatrixState(rows, cols) {
     const d = await this.command([VIA.CMD.GET_KEYBOARD_VALUE, VIA.KB_VALUE.SWITCH_MATRIX_STATE]);
@@ -200,6 +264,7 @@ class MockDevice {
   async open() {}
   async close() {}
   async getProtocolVersion() { return 12; }
+  async getVialInfo() { return null; }
   async getLayerCount() { return this.layers; }
   async getKeycode(l, r, c) { return this.map[(l * this.rows + r) * this.cols + c]; }
   async setKeycode(l, r, c, code) { await sleep(15); this.map[(l * this.rows + r) * this.cols + c] = code; }
@@ -210,3 +275,11 @@ class MockDevice {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/** xz 形式のデータを展開（js/vendor/xz-decompress.min.js を使用） */
+async function xzDecompress(bytes) {
+  const lib = (typeof window !== 'undefined' && window['xz-decompress']) || null;
+  if (!lib) throw new Error('xz 展開ライブラリが読み込まれていません');
+  const stream = new lib.XzReadableStream(new Blob([bytes]).stream());
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}

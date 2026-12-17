@@ -17,7 +17,7 @@ Pro Micro（ATmega32U4）などで作った QMK キーボードのキーマッ�
 
 | 機能 | 内容 |
 |---|---|
-| 自動認識 | USB に挿すだけで接続（デスクトップ版は許可操作も不要、ブラウザ版は初回のみ許可）。VID/PID で機種を判別し、保存済みの配列を表示 |
+| 自動認識 | USB に挿すだけで接続（デスクトップ版は許可操作も不要、ブラウザ版は初回のみ許可）。<br>**Vial** のキーボードは配列データをキーボード自身から読み込むので、初めて挿す機種でもすぐ表示。VIA のキーボードは VID/PID で機種を判別し、保存済みの配列を表示 |
 | 配列表示 | VIA 形式の配列定義（KLE 形式）を描画。分割・回転した親指キー、レイアウトオプションにも対応 |
 | マウスで編集 | ① キーをクリック → ② パレットのキーをクリック（次のキーへ自動で移動）<br>パレットからキーへドラッグ＆ドロップ／キー同士をドラッグで入れ替え |
 | Mod-Tap など | Mod-Tap（`LCTL_T(KC_A)` など）、Layer-Tap（`LT(1, KC_SPC)`）、修飾＋キー（`LCTL(KC_C)`）、One-Shot、MO/TG/TO/TT/OSL/DF |
@@ -93,10 +93,17 @@ Chrome / Edge で `http://localhost:8000` を開き、「キーボードを接�
 
 ## キーボード側（ファームウェア）の準備
 
-画面から書き換えるには、**QMK を VIA 有効でビルドしたファームウェア**が必要です。
-（VIA を有効にすると、キーマップが EEPROM に置かれ、USB 経由で読み書きできるようになります）
+画面から書き換えるには、次のどちらかのファームウェアが必要です。
 
-### 既存のキーボード（Corne、Lily58 など）
+| | VIA（QMK 本家） | Vial（QMK の派生版） |
+|---|---|---|
+| キーマップの読み書き | ○ | ○ |
+| 初めて挿す機種の配列表示 | 配列定義 JSON を一度読み込む必要あり | **キーボードから自動で読み込み（JSON 不要）** |
+| QK_BOOT の割り当て・キーテスト | そのまま使える | ロック解除が必要（下記） |
+
+どちらも、キーマップは EEPROM に置かれ、USB 経由で読み書きできるようになります。
+
+### VIA の場合：既存のキーボード（Corne、Lily58 など）
 
 多くの機種には `via` キーマップが用意されています。
 
@@ -106,7 +113,7 @@ qmk flash -kb crkbd/rev1 -km via
 
 書き込み時は Pro Micro の RST を GND に 2 回素早く短絡してブートローダーに入れます。
 
-### 自作（手配線など）のキーボード
+### VIA の場合：自作（手配線など）のキーボード
 
 1. `qmk new-keyboard` でキーボードを作成し、`keyboard.json` に `matrix_pins` や `layouts` を設定します。
 2. `usb.vid` / `usb.pid` を機種ごとに固有の値にします（このツールはこの値で機種を見分けます）。
@@ -131,10 +138,68 @@ qmk flash -kb crkbd/rev1 -km via
 容量が足りないときは `rules.mk` で `CONSOLE_ENABLE = no`、`COMMAND_ENABLE = no`、`MOUSEKEY_ENABLE = no`（マウスキー不要なら）などを指定してください。
 EEPROM はキーマップに `レイヤー数 × 行 × 列 × 2` バイト使うので、レイヤー数を増やしすぎないよう注意します。
 
+### Vial にする場合（おすすめ：配列が自動で表示される）
+
+Vial は QMK の派生版で、配列定義 JSON を **圧縮してマイコンの中（プログラム領域）に入れておけます**。
+このツールは接続時にまず Vial かどうかを確かめ、Vial ならその JSON を USB 経由で読み出して展開・表示します。
+
+1. Vial 版の QMK を取得します。
+
+   ```bash
+   git clone https://github.com/vial-kb/vial-qmk
+   ```
+
+   ```bash
+   cd vial-qmk && make git-submodule
+   ```
+
+2. Corne・Lily58 など多くの既存機種には `vial` キーマップがあるので、そのまま書き込めます。
+
+   ```bash
+   make crkbd/rev1:vial:flash
+   ```
+
+3. 自作キーボードの場合は `keyboards/<キーボード名>/keymaps/vial/` を作り、次のファイルを置きます。
+   - `keymap.c`：初期キーマップ（`via` キーマップと同じ内容で可）
+   - `vial.json`：配列定義（下の「配列定義について」と同じ形式。これがキーボードに内蔵されます）
+   - `rules.mk`
+
+     ```make
+     VIA_ENABLE = yes
+     VIAL_ENABLE = yes
+     LTO_ENABLE = yes
+     # ATmega32U4 に収めるため、使わない Vial 機能を切る
+     QMK_SETTINGS = no
+     TAP_DANCE_ENABLE = no
+     COMBO_ENABLE = no
+     KEY_OVERRIDE_ENABLE = no
+     ```
+
+   - `config.h`
+
+     ```c
+     #pragma once
+     // 機種ごとに固有の ID（python3 util/vial_generate_keyboard_uid.py で生成した値を貼る）
+     #define VIAL_KEYBOARD_UID {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
+     // ロック解除に使うキー（この例は 行0/列0 と 行0/列11 の同時押し）
+     #define VIAL_UNLOCK_COMBO_ROWS { 0, 0 }
+     #define VIAL_UNLOCK_COMBO_COLS { 0, 11 }
+     ```
+
+   - `make <キーボード名>:vial:flash` で書き込みます。
+
+**ロック解除について**：Vial は安全のため、`QK_BOOT`（ブートローダー）キーの割り当てとキーテストをロックしています。
+このツールでそれらを使おうとすると案内が出るので、画面でオレンジ色に光るキーを数秒間同時に押し続けてください。
+ロックが不要なら `rules.mk` に `VIAL_INSECURE = yes` と書くと、最初から解除された状態になります。
+
+**容量**：配列定義は xz 圧縮されて数百バイト〜1KB 程度になります（EEPROM ではなくフラッシュに入ります）。
+それでも足りないときは、VIA の場合と同じく不要な機能（`MOUSEKEY_ENABLE` など）を切ってください。
+
 ## 配列定義（キーの並び）について
 
-USB からわかるのは VID/PID とマトリクス上のキーコードだけで、**キーの物理的な並びはキーボードから取得できません**。
+VIA のキーボードの場合、USB からわかるのは VID/PID とマトリクス上のキーコードだけで、**キーの物理的な並びはキーボードから取得できません**。
 そこで VIA と同じ「配列定義 JSON」を使います。初めて接続した機種では読み込みダイアログが出ます。
+（Vial のキーボードはこの JSON を内蔵しているので、この手順は不要です）
 
 - VIA 対応の既存キーボード → 公開されている VIA 用 JSON（`the-via/keyboards` リポジトリなど）をそのまま読み込めます。
 - 自作キーボード → [Keyboard Layout Editor](http://www.keyboard-layout-editor.com/) で配列を作り、各キーの左上ラベルに `行,列` を書いて Raw data を `layouts.keymap` に入れます。
@@ -170,7 +235,8 @@ index.html          画面
 css/style.css       見た目
 js/keycodes.js      QMK キーコード表、QMK表記 ⇔ 16bit値 の変換（Mod-Tap 等のビット構造）
 js/kle.js           KLE 形式の配列データ解析（回転・レイアウトオプション対応）
-js/via.js           WebHID + VIA プロトコル通信、デモ用の仮想キーボード
+js/via.js           WebHID + VIA / Vial プロトコル通信、デモ用の仮想キーボード
+js/vendor/          同梱ライブラリ（Vial の配列定義を展開する xz-decompress）
 js/app.js           画面の描画と操作
 definitions/        配列定義 JSON の置き場（任意）
 ```
@@ -189,6 +255,6 @@ definitions/        配列定義 JSON の置き場（任意）
 
 ## 今後の拡張案
 
-- **Vial 対応**: Vial ファームウェアは配列定義をキーボード内に持っているため、定義 JSON なしで完全自動認識できます（xz 展開の実装が必要）。
 - タップダンス・コンボ・マクロ編集（VIA のマクロバッファ／Vial の拡張コマンド）
+- Vial の QMK 設定（`TAPPING_TERM` など）を画面から変更
 - 自動アップデート（electron-updater + GitHub Releases）
