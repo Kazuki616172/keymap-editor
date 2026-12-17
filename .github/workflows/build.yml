@@ -3,10 +3,16 @@
 #   できたファイルは実行結果ページの「Artifacts」から取れる（90 日で消える）。
 # - GitHub で Release を作成（公開）すると、ビルドしたファイルをその Release に添付する。
 #   Release のファイルは期限なしで残る。
+# - 既にある Release に添付し直すときは、手動実行（Run workflow）で release_tag にタグ名を入れる。
 name: Build desktop app
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'ファイルを添付する Release のタグ（例: v1.1.0）。空ならビルドのみ'
+        required: false
+        default: ''
   push:
     branches: ['**']
     paths-ignore: ['**.md', 'screenshot.png']
@@ -42,11 +48,12 @@ jobs:
             dist/*.AppImage
           if-no-files-found: error
       - name: Release にファイルを添付
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.release_tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
         run: |
           shopt -s nullglob
           files=(dist/*.exe dist/*.dmg dist/*.AppImage)
-          gh release upload "${{ github.event.release.tag_name }}" "${files[@]}" --clobber --repo "${{ github.repository }}"
+          gh release upload "$TAG" "${files[@]}" --clobber --repo "${{ github.repository }}"
