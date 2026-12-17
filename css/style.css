@@ -187,3 +187,16 @@ details summary { cursor: pointer; color: var(--accent); }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.error { border-color: var(--danger); color: #ffd0d0; }
+
+/* Vial ロック解除 */
+dialog.unlock {
+  position: fixed; top: auto; bottom: 84px; left: 50%; transform: translateX(-50%); margin: 0; z-index: 25;
+  width: min(520px, 92vw); box-shadow: 0 12px 40px #000a;
+}
+dialog.unlock h3 { margin: 0 0 8px; }
+dialog.unlock p { margin: 6px 0; line-height: 1.6; }
+.unlock-keys { font-weight: 600; color: #ffb35b; }
+.unlock-progress { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; margin: 10px 0 4px; }
+.unlock-progress div { height: 100%; width: 0; background: #ffb35b; transition: width .1s; }
+.key.unlock-key .cap { outline: 3px solid #ffb35b; outline-offset: 1px; animation: unlockPulse 1s infinite; }
+@keyframes unlockPulse { 50% { box-shadow: 0 0 16px #ffb35b; } }

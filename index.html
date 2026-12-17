@@ -37,7 +37,8 @@
     <!-- 未接続時 -->
     <section id="welcome" class="welcome">
       <h1>キーボードを USB で接続してください</h1>
-      <p>QMK + VIA 対応ファームウェアを書き込んだ Pro Micro（ATmega32U4）などのキーボードを認識し、配列をそのまま画面に表示します。</p>
+      <p>QMK + VIA / Vial 対応ファームウェアを書き込んだ Pro Micro（ATmega32U4）などのキーボードを認識し、配列をそのまま画面に表示します。<br>
+      Vial のキーボードは、配列データをキーボード自身から読み込むので、初めて挿す機種でもすぐ表示できます。</p>
       <ol>
         <li>キーボードを PC に接続</li>
         <li id="stepConnect">上の <b>「キーボードを接続」</b> を押し、一覧から選択（初回のみ。次回からは挿すだけで自動認識）</li>
@@ -86,6 +87,7 @@
       <h2>このキーボードの配列定義が見つかりません</h2>
       <p id="defDevice" class="muted"></p>
       <p>VIA 用の配列定義 JSON（<code>vendorId / productId / matrix / layouts.keymap</code> を含むファイル）を読み込んでください。<br>一度読み込むとブラウザに保存され、次回から自動で認識します。</p>
+      <p class="muted">ファームウェアを Vial にすると、配列データがキーボードに内蔵されるため、このファイルは不要になります。</p>
       <div class="drop" id="defDrop">
         ここに JSON ファイルをドロップ<br>
         <span class="muted">または</span><br>
@@ -104,12 +106,24 @@
     </form>
   </dialog>
 
+  <!-- Vial のロック解除（画面のキーが見えるよう、モーダルにしない） -->
+  <dialog id="unlockDialog" class="unlock">
+    <h3>🔒 キーボードのロック解除</h3>
+    <p id="unlockWhy"></p>
+    <p>キーボードの次のキーを <b>同時に押し続けて</b> ください（画面上ではオレンジ色に光っています）。</p>
+    <p class="unlock-keys" id="unlockKeys"></p>
+    <div class="unlock-progress"><div id="unlockBar"></div></div>
+    <p class="muted" id="unlockState"></p>
+    <menu><button type="button" id="unlockCancel">キャンセル</button></menu>
+  </dialog>
+
   <input type="file" id="fileInput" accept=".json,application/json" hidden>
   <div id="progress" class="progress" hidden><div class="bar" id="progressBar"></div><span id="progressText"></span></div>
   <div id="toast" class="toast"></div>
 
   <script src="js/keycodes.js"></script>
   <script src="js/kle.js"></script>
+  <script src="js/vendor/xz-decompress.min.js"></script>
   <script src="js/via.js"></script>
   <script src="js/app.js"></script>
 </body>

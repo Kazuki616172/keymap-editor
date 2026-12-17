@@ -21,7 +21,19 @@ const state = {
   pressed: new Set(),
   tested: new Set(),
   tab: 'basic',
+  vial: null,         // Vial ファームウェアなら { protocol, uid }
+  defSource: '',      // 配列定義の入手元: 'vial' | 'saved' | 'demo'
 };
+
+/** キーコードの表示情報（配列定義に customKeycodes があれば、その名前を使う） */
+function describe(code) {
+  const ck = state.def && Array.isArray(state.def.customKeycodes) ? state.def.customKeycodes : null;
+  if (ck && code >= 0x7e00 && code < 0x7e00 + ck.length) {
+    const c = ck[code - 0x7e00] || {};
+    return { expr: `QK_KB_${code - 0x7e00}`, main: c.shortName || c.name || `KB ${code - 0x7e00}`, sub: 'Custom', kind: 'special', title: c.title || c.name };
+  }
+  return KC.describe(code);
+}
 
 const idx = (l, r, c) => (l * state.rows + r) * state.cols + c;
 const codeAt = (r, c, l = state.layer) => state.keymap[idx(l, r, c)];
@@ -48,7 +60,7 @@ function setStatus() {
   $('#statusDot').className = 'dot' + (d ? (d.isMock ? ' demo' : ' on') : '');
   $('#deviceName').textContent = d ? (state.def && state.def.name) || d.name : '未接続';
   $('#deviceMeta').textContent = d
-    ? `${devKey(d.vendorId, d.productId)} ・ VIA v${state.proto} ・ ${state.layers} レイヤー ・ マトリクス ${state.rows}×${state.cols}`
+    ? `${devKey(d.vendorId, d.productId)} ・ ${state.vial ? `Vial v${state.vial.protocol}` : `VIA v${state.proto}`}${state.defSource === 'vial' ? '（配列はキーボード内蔵）' : ''} ・ ${state.layers} レイヤー ・ マトリクス ${state.rows}×${state.cols}`
     : '';
   $('#welcome').hidden = !!(d && state.def);
   $('#editor').hidden = !(d && state.def);
@@ -71,11 +83,25 @@ async function connect(dev) {
     await dev.open();
     state.dev = dev;
     state.proto = await dev.getProtocolVersion();
-    if (state.proto < 12 && !dev.isMock) {
-      toast(`VIA プロトコル v${state.proto} です。古い QMK（0.19 未満）はキーコード体系が異なるため表示が崩れる可能性があります`, true);
+    state.vial = await dev.getVialInfo();
+    if (state.vial ? state.vial.protocol < 6 : (state.proto < 12 && !dev.isMock)) {
+      toast(`${state.vial ? `Vial プロトコル v${state.vial.protocol}` : `VIA プロトコル v${state.proto}`} です。古いファームウェアはキーコード体系が異なるため表示が崩れる可能性があります`, true);
     }
-    let def = dev.isMock ? DEMO_DEFINITION : await findDefinition(dev.vendorId, dev.productId);
-    if (!def) def = await askDefinition(dev);
+    let def = null;
+    if (dev.isMock) { def = DEMO_DEFINITION; state.defSource = 'demo'; }
+    // Vial: キーボード自身が持っている配列定義を読み出す（初めて挿した機種でもそのまま表示できる）
+    if (!def && state.vial) {
+      try {
+        progress(0, 'キーボードから配列定義を読み込み中…');
+        def = validateDefinition(await dev.readVialDefinition(p => progress(p, 'キーボードから配列定義を読み込み中…')));
+        state.defSource = 'vial';
+      } catch (e) {
+        console.error(e);
+        toast('キーボード内の配列定義を読み込めませんでした: ' + e.message, true);
+      } finally { progress(null); }
+    }
+    if (!def) { def = await findDefinition(dev.vendorId, dev.productId); if (def) state.defSource = 'saved'; }
+    if (!def) { def = await askDefinition(dev); if (def) state.defSource = 'saved'; }
     if (!def) { await disconnect(); return; }
     await loadDefinition(def);
   } catch (e) {
@@ -88,7 +114,8 @@ async function connect(dev) {
 async function disconnect(silent) {
   stopTester();
   if (state.dev) { try { await state.dev.close(); } catch (_) {} }
-  Object.assign(state, { dev: null, def: null, keymap: null, sel: null, layer: 0, keys: [] });
+  closeUnlock(false);
+  Object.assign(state, { dev: null, def: null, keymap: null, sel: null, layer: 0, keys: [], vial: null, defSource: '' });
   state.tested.clear();
   setStatus();
   if (!silent) toast('切断しました');
@@ -200,7 +227,9 @@ async function loadDefinition(def) {
   state.sel = null;
   setStatus();
   renderAll();
-  toast(`${def.name || state.dev.name} を認識しました`);
+  toast(state.defSource === 'vial'
+    ? `${def.name || state.dev.name} を認識しました（配列はキーボードから読み込み）`
+    : `${def.name || state.dev.name} を認識しました`);
 }
 
 /* ================= 描画 ================= */
@@ -272,7 +301,7 @@ function renderKeyboard() {
 
   for (const k of keys) {
     const code = codeAt(k.row, k.col);
-    const d = KC.describe(code);
+    const d = describe(code);
     const el = document.createElement('div');
     const pos = `${k.row},${k.col}`;
     el.className = `key k-${d.kind}`;
@@ -354,14 +383,15 @@ function renderInspector() {
   $('#inspHint').textContent = 'キーを別のキーへドラッグすると入れ替えられます。Delete キーで無効化、Esc で選択解除。';
   if (!has) { $('#inspPos').textContent = 'キーをクリックして選択'; input.value = ''; return; }
   const code = codeAt(state.sel.row, state.sel.col);
-  $('#inspPos').innerHTML = `Layer ${state.layer} ・ 行 ${state.sel.row} / 列 ${state.sel.col}<br><b>${escapeHtml(KC.describe(code).main.replace('\n', ' ') || '(なし)')}</b> <span class="muted">${hex4(code)}</span>`;
-  input.value = KC.describe(code).expr;
+  $('#inspPos').innerHTML = `Layer ${state.layer} ・ 行 ${state.sel.row} / 列 ${state.sel.col}<br><b>${escapeHtml(describe(code).main.replace('\n', ' ') || '(なし)')}</b> <span class="muted">${hex4(code)}</span>`;
+  input.value = describe(code).expr;
 }
 const escapeHtml = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /* ================= 書き込み ================= */
 async function assign(row, col, code, { advance = true } = {}) {
   if (!state.dev) return;
+  if (code === QK_BOOT && !(await ensureUnlocked('QK_BOOT（ブートローダー）キーを割り当てる'))) return;
   const i = idx(state.layer, row, col);
   const old = state.keymap[i];
   state.keymap[i] = code;
@@ -407,12 +437,12 @@ const TABS = [
 ];
 
 function paletteButton(code, opts = {}) {
-  const d = KC.describe(code);
+  const d = describe(code);
   const b = document.createElement('button');
   b.className = 'pk k-' + d.kind;
   b.textContent = opts.label || d.main || '✕';
   if (opts.small || d.sub) { const s = document.createElement('small'); s.textContent = opts.small || d.sub; b.appendChild(s); }
-  b.title = (opts.title ? opts.title + '\n' : '') + d.expr;
+  b.title = (opts.title || d.title ? (opts.title || d.title) + '\n' : '') + d.expr;
   b.draggable = true;
   b.addEventListener('dragstart', e => { e.dataTransfer.setData('text/x-kc', String(code)); e.dataTransfer.effectAllowed = 'copy'; });
   b.addEventListener('click', () => {
@@ -492,7 +522,8 @@ function renderPalette() {
     case 'special': {
       add(group('特殊キー', codesOf('special')));
       add(group('VIA マクロ', Array.from({ length: 16 }, (_, i) => 0x7700 + i)));
-      add(group('キーボード独自キー (QK_KB_n)', Array.from({ length: 8 }, (_, i) => 0x7e00 + i)));
+      const ck = state.def && Array.isArray(state.def.customKeycodes) ? state.def.customKeycodes.length : 0;
+      add(group(ck ? 'このキーボード独自のキー' : 'キーボード独自キー (QK_KB_n)', Array.from({ length: ck || 8 }, (_, i) => 0x7e00 + i)));
       break;
     }
   }
@@ -616,7 +647,7 @@ function renderBuilder(body) {
   body.appendChild(tip);
 
   function refresh() {
-    const show = (id, c) => { const el = document.getElementById(id); if (el) el.textContent = c == null ? '（修飾キーを選択）' : KC.describe(c).expr; };
+    const show = (id, c) => { const el = document.getElementById(id); if (el) el.textContent = c == null ? '（修飾キーを選択）' : describe(c).expr; };
     show('pvMt', mtCode()); show('pvLt', ltCode()); show('pvWrap', wrapCode()); show('pvOsm', osmCode());
     $$('select[data-role="tap"]', body).forEach(s => { s.value = builder.tap; });
   }
@@ -634,6 +665,71 @@ function syncBuilderFromSelection() {
   builder.tap = base;
   builder.wrapTap = base;
   if (state.tab === 'builder') renderPalette();
+}
+
+/* ================= Vial のロック解除 ================= */
+/*
+ * Vial は安全のため、QK_BOOT の割り当てとキーテスト（押したキーの読み取り）をロックしている。
+ * 解除には、ファームウェアで決めたキー（VIAL_UNLOCK_COMBO）を数秒間押し続ける必要がある。
+ */
+const QK_BOOT = 0x7c00;
+let unlockSession = null;
+
+async function ensureUnlocked(why) {
+  if (!state.vial || !state.dev) return true;
+  let st;
+  try { st = await state.dev.getUnlockStatus(); } catch (_) { return true; }
+  if (st.unlocked) return true;
+  return runUnlock(st.keys, why);
+}
+
+function runUnlock(keys, why) {
+  if (unlockSession) return unlockSession.promise;
+  const dlg = $('#unlockDialog');
+  $('#unlockWhy').textContent = `${why}には、キーボードのロック解除が必要です。`;
+  const names = keys.map(k => {
+    const d = describe(codeAt(k.row, k.col, 0));
+    return `${(d.main || '').replace('\n', ' ') || '(無)'}（行${k.row}/列${k.col}）`;
+  });
+  $('#unlockKeys').textContent = names.length ? names.join(' ＋ ') : '（ファームウェアで指定されたキー）';
+  $('#unlockBar').style.width = '0%';
+  $('#unlockState').textContent = '光っているキーを同時に押し続けてください…';
+  for (const k of keys) { const el = $(`.key[data-pos="${k.row},${k.col}"]`); el && el.classList.add('unlock-key'); }
+  if (state.layer !== 0 && keys.length) toast('ロック解除のキーは Layer 0 の位置で表示しています');
+
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  unlockSession = { promise, resolve, active: true };
+  dlg.show();
+  (async () => {
+    const s = unlockSession;
+    try {
+      await state.dev.unlockStart();
+      let max = 0;
+      while (s.active) {
+        const st = await state.dev.unlockPoll();
+        if (st.unlocked) { closeUnlock(true); toast('ロックを解除しました'); return; }
+        max = Math.max(max, st.counter);
+        if (max) $('#unlockBar').style.width = Math.round((1 - st.counter / max) * 100) + '%';
+        if (max && st.counter < max) $('#unlockState').textContent = 'そのまま押し続けてください…';
+        await sleep(100);
+      }
+    } catch (e) {
+      if (s.active) { toast('ロック解除に失敗しました: ' + e.message, true); closeUnlock(false); }
+    }
+  })();
+  return promise;
+}
+
+function closeUnlock(ok) {
+  const s = unlockSession;
+  if (!s) return;
+  s.active = false;
+  unlockSession = null;
+  $$('.key.unlock-key').forEach(el => el.classList.remove('unlock-key'));
+  const dlg = $('#unlockDialog');
+  if (dlg.open) dlg.close();
+  s.resolve(ok);
 }
 
 /* ================= キーテスト ================= */
@@ -724,7 +820,7 @@ function exportKeymap() {
     const rows = [];
     for (let r = 0; r < state.rows; r++) {
       const row = [];
-      for (let c = 0; c < state.cols; c++) row.push(KC.describe(codeAt(r, c, l)).expr);
+      for (let c = 0; c < state.cols; c++) row.push(describe(codeAt(r, c, l)).expr);
       rows.push(row);
     }
     layers.push(rows);
@@ -751,6 +847,7 @@ async function importKeymap() {
       codes[idx(l, r, c)] = typeof e === 'number' ? e : KC.parse(e);
     })));
     if (!confirm('読み込んだキーマップをキーボードへ書き込みます。よろしいですか？')) return;
+    if (codes.some((c, i) => c === QK_BOOT && state.keymap[i] !== QK_BOOT) && !(await ensureUnlocked('QK_BOOT を含むキーマップを書き込む'))) return;
     progress(0, '書き込み中…');
     await state.dev.writeKeymap(codes, p => progress(p, '書き込み中…'));
     state.keymap = codes;
@@ -773,7 +870,7 @@ function exportKeymapC() {
     for (const k of keys) {
       if (cur !== null && k.line !== cur) flush();
       cur = k.line;
-      buf.push(KC.describe(codeAt(k.row, k.col, l)).expr.replace(/^KC_TRNS$/, '_______').replace(/^KC_NO$/, 'XXXXXXX'));
+      buf.push(describe(codeAt(k.row, k.col, l)).expr.replace(/^KC_TRNS$/, '_______').replace(/^KC_NO$/, 'XXXXXXX'));
     }
     flush();
     lines[lines.length - 1] = lines[lines.length - 1].replace(/,$/, '');
@@ -827,12 +924,16 @@ function bindUI() {
   });
 
   $('#inspApply').onclick = applyExpr;
+  $('#unlockCancel').onclick = () => closeUnlock(false);
   $('#inspExpr').addEventListener('keydown', e => { if (e.key === 'Enter') applyExpr(); e.stopPropagation(); });
   $('#inspTrns').onclick = () => state.sel && assign(state.sel.row, state.sel.col, 0x01, { advance: false });
   $('#inspNone').onclick = () => state.sel && assign(state.sel.row, state.sel.col, 0x00, { advance: false });
 
-  $('#chkTester').onchange = e => {
-    if (e.target.checked) { state.tested.clear(); startTester(); }
+  $('#chkTester').onchange = async e => {
+    if (e.target.checked) {
+      if (!(await ensureUnlocked('キーテストを使う'))) { e.target.checked = false; return; }
+      state.tested.clear(); startTester();
+    }
     else stopTester();
   };
 
