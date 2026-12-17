@@ -1,12 +1,14 @@
 # Windows / macOS / Linux 版をそれぞれの OS 上でビルドする。
-# 「Actions」タブから手動実行するか、v1.0.0 のようなタグを push すると動く。
+# コードを push すると自動で動く（「Actions」タブから手動実行も可）。
 # できたファイルは実行結果ページの「Artifacts」からダウンロードできる。
 name: Build desktop app
 
 on:
   workflow_dispatch:
   push:
+    branches: ['**']
     tags: ['v*']
+    paths-ignore: ['**.md', 'screenshot.png']
 
 jobs:
   build:
