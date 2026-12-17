@@ -4,13 +4,37 @@
  *  - 画面は index.html / js / css をそのまま使う（ブラウザ版と共通）
  *  - WebHID の許可をアプリ側で自動的に与えるので、キーボードを挿すだけで認識できる
  */
-const { app, BrowserWindow, protocol, net, session, dialog, shell } = require('electron');
+const { app, BrowserWindow, protocol, net, session, dialog, shell, ipcMain } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
 const ROOT = path.join(__dirname, '..');
 const SCHEME = 'app';
 const ORIGIN = `${SCHEME}://local`;
+
+// ダイアログの文言（画面の言語設定に合わせる）
+const TEXT = {
+  ja: {
+    noneTitle: 'キーボードが見つかりません',
+    noneMsg: 'VIA 対応のキーボードが見つかりません',
+    noneDetail: 'QMK を VIA 有効（VIA_ENABLE = yes）でビルドしたファームウェアが書き込まれているか、USB ケーブルがデータ通信対応かを確認してください。',
+    noneLinux: '\n\nLinux の場合は udev ルールの設定も必要です（README 参照）。',
+    pickTitle: 'キーボードの選択',
+    pickMsg: '接続するキーボードを選んでください',
+    cancel: 'キャンセル',
+  },
+  en: {
+    noneTitle: 'No keyboard found',
+    noneMsg: 'No VIA-compatible keyboard was found',
+    noneDetail: 'Check that the keyboard runs QMK firmware built with VIA enabled (VIA_ENABLE = yes) and that the USB cable supports data.',
+    noneLinux: '\n\nOn Linux you also need a udev rule (see the README).',
+    pickTitle: 'Choose a keyboard',
+    pickMsg: 'Choose the keyboard to connect',
+    cancel: 'Cancel',
+  },
+};
+let lang = 'ja';
+const tx = key => (TEXT[lang] || TEXT.ja)[key];
 
 // 画面ファイルを app://local/... で配信（file:// だと definitions/ の fetch ができないため）
 protocol.registerSchemesAsPrivileged([
@@ -26,6 +50,8 @@ if (!app.requestSingleInstanceLock()) {
     if (w) { if (w.isMinimized()) w.restore(); w.focus(); }
   });
   app.whenReady().then(() => {
+    lang = app.getLocale().startsWith('ja') ? 'ja' : 'en';
+    ipcMain.on('set-language', (_e, l) => { if (TEXT[l]) lang = l; });
     setupProtocol();
     setupHidPermissions(session.defaultSession);
     createWindow();
@@ -63,10 +89,9 @@ function setupHidPermissions(ses) {
       callback();
       dialog.showMessageBox(win, {
         type: 'info',
-        title: 'キーボードが見つかりません',
-        message: 'VIA 対応のキーボードが見つかりません',
-        detail: 'QMK を VIA 有効（VIA_ENABLE = yes）でビルドしたファームウェアが書き込まれているか、USB ケーブルがデータ通信対応かを確認してください。'
-          + (process.platform === 'linux' ? '\n\nLinux の場合は udev ルールの設定も必要です（README 参照）。' : ''),
+        title: tx('noneTitle'),
+        message: tx('noneMsg'),
+        detail: tx('noneDetail') + (process.platform === 'linux' ? tx('noneLinux') : ''),
       });
       return;
     }
@@ -74,9 +99,9 @@ function setupHidPermissions(ses) {
     const labels = list.map(d => `${d.name || 'Keyboard'}  (${hex(d.vendorId)}:${hex(d.productId)})`);
     const { response } = await dialog.showMessageBox(win, {
       type: 'question',
-      title: 'キーボードの選択',
-      message: '接続するキーボードを選んでください',
-      buttons: [...labels, 'キャンセル'],
+      title: tx('pickTitle'),
+      message: tx('pickMsg'),
+      buttons: [...labels, tx('cancel')],
       cancelId: labels.length,
     });
     callback(response < list.length ? list[response].deviceId : undefined);

@@ -1,7 +1,7 @@
 {
   "name": "keymap-editor",
   "productName": "Keymap Editor",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "QMK/VIA キーボードのキーマップを画面で編集するツール",
   "main": "electron/main.js",
   "author": "Keymap Editor",
@@ -30,6 +30,7 @@
       "css/**",
       "js/**",
       "definitions/**",
+      "assets/**",
       "electron/**",
       "build/icon.png"
     ],

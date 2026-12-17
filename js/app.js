@@ -2,10 +2,12 @@
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const t = (key, vars) => I18N.t(key, vars);
 const U = 56; // 1u のピクセル数
 const hex4 = n => '0x' + n.toString(16).toUpperCase().padStart(4, '0');
 const IS_DESKTOP = !!(window.desktop && window.desktop.isDesktop);
 const devKey = (vid, pid) => `${hex4(vid)}:${hex4(pid)}`;
+const escapeHtml = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const state = {
   dev: null,          // ViaDevice | MockDevice
@@ -25,6 +27,117 @@ const state = {
   defSource: '',      // 配列定義の入手元: 'vial' | 'saved' | 'demo'
 };
 
+/* ================= 設定（言語・背景など） ================= */
+const WALLPAPERS = ['default', 'cute', 'gears', 'mech', 'custom'];
+const settings = Object.assign(
+  { wallpaper: 'default', dim: 0.25, advance: false },
+  (() => { try { return JSON.parse(localStorage.getItem('kmsettings') || '{}'); } catch (_) { return {}; } })(),
+);
+function saveSettings() {
+  try { localStorage.setItem('kmsettings', JSON.stringify(settings)); } catch (_) {}
+}
+const customImage = () => { try { return localStorage.getItem('kmwallpaper'); } catch (_) { return null; } };
+
+function applyWallpaper() {
+  let wp = WALLPAPERS.includes(settings.wallpaper) ? settings.wallpaper : 'default';
+  const img = wp === 'custom' ? customImage() : null;
+  if (wp === 'custom' && !img) wp = 'default';
+  const root = document.documentElement;
+  root.dataset.theme = wp;
+  const layer = $('#wallpaper');
+  layer.style.backgroundImage = wp === 'default' ? '' : `url("${img || `assets/wallpapers/${wp}.svg`}")`;
+  root.classList.toggle('has-wall', wp !== 'default');
+  $('#wallDim').style.opacity = wp === 'default' ? 0 : settings.dim;
+}
+
+/** 選んだ画像を 1920×1080（16:9）に切り抜いて保存する */
+async function setCustomImage(file) {
+  try {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    await new Promise((ok, ng) => { img.onload = ok; img.onerror = () => ng(new Error(file.name)); img.src = url; });
+    URL.revokeObjectURL(url);
+    const W = 1920, H = 1080;
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const s = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+    const w = img.naturalWidth * s, h = img.naturalHeight * s;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, W, H);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+    let saved = false;
+    for (const q of [0.85, 0.72, 0.6, 0.45]) {
+      try { localStorage.setItem('kmwallpaper', cv.toDataURL('image/jpeg', q)); saved = true; break; } catch (_) { /* 容量不足 → 画質を下げて再挑戦 */ }
+    }
+    if (!saved) { toast(t('err.imageSave'), true); return; }
+    settings.wallpaper = 'custom';
+    saveSettings();
+    applyWallpaper();
+    renderSettings();
+    toast(t('imageSet'));
+  } catch (e) {
+    toast(t('err.image', { msg: e.message }), true);
+  }
+}
+
+function setLanguage(l) {
+  I18N.setLang(l);
+  applyTexts();
+}
+
+/** 言語を切り替えたときなどに、画面の文言をすべて描き直す */
+function applyTexts() {
+  KC.setLang(I18N.lang);
+  I18N.apply();
+  const hasHid = 'hid' in navigator;
+  $('#hidSupport').innerHTML = hasHid ? t(IS_DESKTOP ? 'hid.desktop' : 'hid.browser') : t('hid.unsupported');
+  $('#stepConnect').innerHTML = t(IS_DESKTOP && hasHid ? 'welcome.step2Desktop' : 'welcome.step2');
+  closePicker();
+  setStatus();
+  if (state.dev && state.def) renderAll();
+  if ($('#setDialog').open) renderSettings();
+}
+
+function renderSettings() {
+  const sel = $('#setLang');
+  sel.innerHTML = '';
+  for (const [id, name] of I18N.LANGS) sel.add(new Option(name, id));
+  sel.value = I18N.lang;
+
+  const grid = $('#wpGrid');
+  grid.innerHTML = '';
+  const img = customImage();
+  const current = settings.wallpaper === 'custom' && !img ? 'default' : settings.wallpaper;
+  for (const wp of WALLPAPERS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'wp-card' + (wp === current ? ' active' : '');
+    b.dataset.wp = wp;
+    const th = document.createElement('div');
+    th.className = 'wp-thumb wp-thumb-' + wp;
+    if (wp === 'custom') {
+      if (img) th.style.backgroundImage = `url("${img}")`;
+      else th.textContent = '＋';
+    } else if (wp !== 'default') th.style.backgroundImage = `url("assets/wallpapers/${wp}.svg")`;
+    const name = document.createElement('span');
+    name.textContent = t('wp.' + wp);
+    b.append(th, name);
+    b.onclick = () => {
+      if (wp === 'custom' && !customImage()) { $('#imageInput').click(); return; }
+      settings.wallpaper = wp;
+      saveSettings(); applyWallpaper(); renderSettings();
+    };
+    grid.appendChild(b);
+  }
+  $('#wpRemove').disabled = !img;
+  $('#setDim').value = settings.dim;
+  $('#setDim').disabled = current === 'default';
+  $('#setAdvance').checked = !!settings.advance;
+}
+
+/* ================= 表示用 ================= */
 /** キーコードの表示情報（配列定義に customKeycodes があれば、その名前を使う） */
 function describe(code) {
   const ck = state.def && Array.isArray(state.def.customKeycodes) ? state.def.customKeycodes : null;
@@ -38,15 +151,33 @@ function describe(code) {
 const idx = (l, r, c) => (l * state.rows + r) * state.cols + c;
 const codeAt = (r, c, l = state.layer) => state.keymap[idx(l, r, c)];
 
+/** キートップ風の小さな表示（インスペクターやプレビュー用） */
+function miniCap(code, extraClass = '') {
+  const d = describe(code);
+  const el = document.createElement('div');
+  el.className = `mini-cap k-${d.kind} ${extraClass}`;
+  const main = document.createElement('div');
+  main.className = 'main';
+  main.textContent = d.main || '✕';
+  el.appendChild(main);
+  if (d.sub) {
+    const sub = document.createElement('div');
+    sub.className = 'sub';
+    sub.textContent = d.sub;
+    el.appendChild(sub);
+  }
+  return el;
+}
+
 /* ================= 共通 UI ================= */
 let toastTimer;
 function toast(msg, isError = false) {
-  const t = $('#toast');
-  t.textContent = msg;
-  t.classList.toggle('error', isError);
-  t.classList.add('show');
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.toggle('error', isError);
+  el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), isError ? 5000 : 1800);
+  toastTimer = setTimeout(() => el.classList.remove('show'), isError ? 5000 : 1800);
 }
 function progress(p, text) {
   const el = $('#progress');
@@ -58,9 +189,14 @@ function progress(p, text) {
 function setStatus() {
   const d = state.dev;
   $('#statusDot').className = 'dot' + (d ? (d.isMock ? ' demo' : ' on') : '');
-  $('#deviceName').textContent = d ? (state.def && state.def.name) || d.name : '未接続';
-  $('#deviceMeta').textContent = d
-    ? `${devKey(d.vendorId, d.productId)} ・ ${state.vial ? `Vial v${state.vial.protocol}` : `VIA v${state.proto}`}${state.defSource === 'vial' ? '（配列はキーボード内蔵）' : ''} ・ ${state.layers} レイヤー ・ マトリクス ${state.rows}×${state.cols}`
+  $('#deviceName').textContent = d ? (state.def && state.def.name) || d.name : t('notConnected');
+  $('#deviceMeta').textContent = d && state.def
+    ? t('status.meta', {
+      id: devKey(d.vendorId, d.productId),
+      proto: state.vial ? `Vial v${state.vial.protocol}` : `VIA v${state.proto}`,
+      builtin: state.defSource === 'vial' ? t('status.builtin') : '',
+      layers: state.layers, rows: state.rows, cols: state.cols,
+    })
     : '';
   $('#welcome').hidden = !!(d && state.def);
   $('#editor').hidden = !(d && state.def);
@@ -68,12 +204,12 @@ function setStatus() {
 
 /* ================= 接続・認識 ================= */
 async function requestDevice() {
-  if (!('hid' in navigator)) { toast('このブラウザは WebHID に未対応です（Chrome / Edge を使ってください）', true); return; }
+  if (!('hid' in navigator)) { toast(t('err.noWebHID'), true); return; }
   try {
     const list = await navigator.hid.requestDevice({ filters: [{ usagePage: VIA.USAGE_PAGE, usage: VIA.USAGE }] });
     if (list.length) await connect(new ViaDevice(list[0]));
   } catch (e) {
-    toast('接続できませんでした: ' + e.message, true);
+    toast(t('err.connect', { msg: e.message }), true);
   }
 }
 
@@ -85,19 +221,19 @@ async function connect(dev) {
     state.proto = await dev.getProtocolVersion();
     state.vial = await dev.getVialInfo();
     if (state.vial ? state.vial.protocol < 6 : (state.proto < 12 && !dev.isMock)) {
-      toast(`${state.vial ? `Vial プロトコル v${state.vial.protocol}` : `VIA プロトコル v${state.proto}`} です。古いファームウェアはキーコード体系が異なるため表示が崩れる可能性があります`, true);
+      toast(t('warn.oldProto', { proto: state.vial ? `Vial v${state.vial.protocol}` : `VIA v${state.proto}` }), true);
     }
     let def = null;
     if (dev.isMock) { def = DEMO_DEFINITION; state.defSource = 'demo'; }
     // Vial: キーボード自身が持っている配列定義を読み出す（初めて挿した機種でもそのまま表示できる）
     if (!def && state.vial) {
       try {
-        progress(0, 'キーボードから配列定義を読み込み中…');
-        def = validateDefinition(await dev.readVialDefinition(p => progress(p, 'キーボードから配列定義を読み込み中…')));
+        progress(0, t('progress.vialDef'));
+        def = validateDefinition(await dev.readVialDefinition(p => progress(p, t('progress.vialDef'))));
         state.defSource = 'vial';
       } catch (e) {
         console.error(e);
-        toast('キーボード内の配列定義を読み込めませんでした: ' + e.message, true);
+        toast(t('err.vialDef', { msg: e.message }), true);
       } finally { progress(null); }
     }
     if (!def) { def = await findDefinition(dev.vendorId, dev.productId); if (def) state.defSource = 'saved'; }
@@ -106,19 +242,20 @@ async function connect(dev) {
     await loadDefinition(def);
   } catch (e) {
     console.error(e);
-    toast('キーボードとの通信に失敗しました: ' + e.message, true);
+    toast(t('err.comm', { msg: e.message }), true);
     await disconnect();
   }
 }
 
 async function disconnect(silent) {
   stopTester();
+  closePicker();
   if (state.dev) { try { await state.dev.close(); } catch (_) {} }
   closeUnlock(false);
   Object.assign(state, { dev: null, def: null, keymap: null, sel: null, layer: 0, keys: [], vial: null, defSource: '' });
   state.tested.clear();
   setStatus();
-  if (!silent) toast('切断しました');
+  if (!silent) toast(t('disconnected'));
 }
 
 /** 保存済み → definitions/ フォルダ の順に配列定義を探す */
@@ -135,11 +272,9 @@ async function findDefinition(vid, pid) {
 }
 
 function validateDefinition(def) {
-  if (!def || !def.matrix || !def.layouts || !Array.isArray(def.layouts.keymap)) {
-    throw new Error('VIA 形式の定義ではありません（matrix / layouts.keymap が必要）');
-  }
+  if (!def || !def.matrix || !def.layouts || !Array.isArray(def.layouts.keymap)) throw new Error(t('err.notVia'));
   const keys = KLE.parse(def.layouts.keymap);
-  if (!keys.length) throw new Error('配列にキーが見つかりません（各キーのラベルが "行,列" になっているか確認してください）');
+  if (!keys.length) throw new Error(t('err.noKeys'));
   return def;
 }
 
@@ -151,7 +286,7 @@ function saveDefinition(def) {
 /** 定義ファイルの読み込みダイアログ（Promise で定義 or null を返す） */
 function askDefinition(dev) {
   const dlg = $('#defDialog');
-  $('#defDevice').textContent = `${dev.name}（VID:PID = ${devKey(dev.vendorId, dev.productId)}）`;
+  $('#defDevice').textContent = t('def.device', { name: dev.name, id: devKey(dev.vendorId, dev.productId) });
   return new Promise(resolve => {
     let done = false;
     const finish = def => {
@@ -166,13 +301,13 @@ function askDefinition(dev) {
         const def = validateDefinition(JSON.parse(text));
         const vid = parseInt(def.vendorId, 16), pid = parseInt(def.productId, 16);
         if (def.vendorId && (vid !== dev.vendorId || pid !== dev.productId)) {
-          if (!confirm(`この定義は ${def.vendorId}:${def.productId} 用で、接続中のキーボードと ID が違います。使いますか？`)) return;
+          if (!confirm(t('def.idMismatch', { id: `${def.vendorId}:${def.productId}` }))) return;
         }
         saveDefinition(def);
         finish(def);
-      } catch (e) { toast('読み込めませんでした: ' + e.message, true); }
+      } catch (e) { toast(t('err.load', { msg: e.message }), true); }
     };
-    const onPick = () => pickFile().then(t => t && useText(t));
+    const onPick = () => pickFile().then(txt => txt && useText(txt));
     const drop = $('#defDrop');
     const onOver = e => { e.preventDefault(); drop.classList.add('over'); };
     const onLeave = () => drop.classList.remove('over');
@@ -185,7 +320,7 @@ function askDefinition(dev) {
       const rows = +$('#gridRows').value, cols = +$('#gridCols').value;
       if (!(rows > 0 && cols > 0)) return;
       const def = {
-        name: `${dev.name}（グリッド表示）`,
+        name: t('def.gridName', { name: dev.name }),
         vendorId: hex4(dev.vendorId), productId: hex4(dev.productId),
         matrix: { rows, cols }, layouts: { keymap: KLE.grid(rows, cols) },
       };
@@ -220,16 +355,15 @@ async function loadDefinition(def) {
   state.layer = Math.min(state.layer, state.layers - 1);
   const optKey = 'kmopt:' + devKey(state.dev.vendorId, state.dev.productId);
   state.options = JSON.parse(localStorage.getItem(optKey) || '{}');
-  progress(0, 'キーマップを読み込み中…');
+  progress(0, t('progress.keymap'));
   try {
-    state.keymap = await state.dev.readKeymap(state.layers, state.rows, state.cols, p => progress(p, 'キーマップを読み込み中…'));
+    state.keymap = await state.dev.readKeymap(state.layers, state.rows, state.cols, p => progress(p, t('progress.keymap')));
   } finally { progress(null); }
   state.sel = null;
   setStatus();
   renderAll();
-  toast(state.defSource === 'vial'
-    ? `${def.name || state.dev.name} を認識しました（配列はキーボードから読み込み）`
-    : `${def.name || state.dev.name} を認識しました`);
+  const name = def.name || state.dev.name;
+  toast(t(state.defSource === 'vial' ? 'recognizedVial' : 'recognized', { name }));
 }
 
 /* ================= 描画 ================= */
@@ -248,7 +382,7 @@ function renderLayerTabs() {
     const b = document.createElement('button');
     b.textContent = `Layer ${l}`;
     b.className = l === state.layer ? 'active' : '';
-    b.onclick = () => { state.layer = l; renderLayerTabs(); renderKeyboard(); renderInspector(); };
+    b.onclick = () => { state.layer = l; renderLayerTabs(); renderKeyboard(); renderInspector(); syncBuilderFromSelection(); };
     el.appendChild(b);
   }
 }
@@ -291,6 +425,7 @@ function visibleKeys() {
 function renderKeyboard() {
   const kb = $('#kb');
   kb.innerHTML = '';
+  kb.classList.toggle('has-sel', !!state.sel);
   const keys = visibleKeys();
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const k of keys) for (const [x, y] of KLE.corners(k)) {
@@ -309,6 +444,7 @@ function renderKeyboard() {
     if (state.pressed.has(pos)) el.classList.add('pressed');
     if (state.tester && state.tested.has(pos)) el.classList.add('tested');
     el.dataset.pos = pos;
+    el.dataset.badge = t('selected');
     Object.assign(el.style, {
       left: (k.x - minX) * U + 'px', top: (k.y - minY) * U + 'px',
       width: k.w * U + 'px', height: k.h * U + 'px',
@@ -332,7 +468,7 @@ function renderKeyboard() {
       sub.textContent = d.sub;
       cap.appendChild(sub);
     }
-    el.title = `${d.expr}\n行 ${k.row} / 列 ${k.col}`;
+    el.title = `${d.expr}\n${t('key.title', { row: k.row, col: k.col })}`;
     el.appendChild(cap);
 
     el.addEventListener('click', () => select(k.row, k.col));
@@ -348,7 +484,7 @@ function renderKeyboard() {
       el.classList.remove('drop-over');
       const kc = e.dataTransfer.getData('text/x-kc');
       const from = e.dataTransfer.getData('text/x-key');
-      if (kc !== '') { select(k.row, k.col); assign(k.row, k.col, +kc, { advance: false }); }
+      if (kc !== '') { select(k.row, k.col); assign(k.row, k.col, +kc); }
       else if (from && from !== pos) {
         const [fr, fc] = from.split(',').map(Number);
         swap(fr, fc, k.row, k.col);
@@ -362,6 +498,7 @@ function select(row, col) {
   state.sel = row == null ? null : { row, col };
   $$('.key.selected').forEach(e => e.classList.remove('selected'));
   if (state.sel) { const el = $(`.key[data-pos="${row},${col}"]`); el && el.classList.add('selected'); }
+  $('#kb').classList.toggle('has-sel', !!state.sel);
   renderInspector();
   syncBuilderFromSelection();
 }
@@ -379,19 +516,26 @@ function renderInspector() {
   ['#inspExpr', '#inspApply', '#inspTrns', '#inspNone'].forEach(s => { $(s).disabled = !has; });
   const input = $('#inspExpr');
   input.classList.remove('error');
-  $('#inspHint').classList.remove('error');
-  $('#inspHint').textContent = 'キーを別のキーへドラッグすると入れ替えられます。Delete キーで無効化、Esc で選択解除。';
-  if (!has) { $('#inspPos').textContent = 'キーをクリックして選択'; input.value = ''; return; }
+  const hint = $('#inspHint');
+  hint.classList.remove('error');
+  hint.textContent = t('insp.hint');
+  const capBox = $('#inspCap');
+  capBox.innerHTML = '';
+  $('#inspector').classList.toggle('active', has);
+  if (!has) { $('#inspPos').textContent = t('insp.none'); input.value = ''; return; }
   const code = codeAt(state.sel.row, state.sel.col);
-  $('#inspPos').innerHTML = `Layer ${state.layer} ・ 行 ${state.sel.row} / 列 ${state.sel.col}<br><b>${escapeHtml(describe(code).main.replace('\n', ' ') || '(なし)')}</b> <span class="muted">${hex4(code)}</span>`;
-  input.value = describe(code).expr;
+  const d = describe(code);
+  capBox.appendChild(miniCap(code, 'insp-mini'));
+  $('#inspPos').innerHTML = `<span class="sel-badge">${escapeHtml(t('selected'))}</span> ${escapeHtml(t('insp.pos', { layer: state.layer, row: state.sel.row, col: state.sel.col }))}<br>`
+    + `<b>${escapeHtml(d.main.replace('\n', ' ') || t('insp.empty'))}</b> <span class="muted">${hex4(code)}</span>`;
+  input.value = d.expr;
 }
-const escapeHtml = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /* ================= 書き込み ================= */
-async function assign(row, col, code, { advance = true } = {}) {
+/** キーを割り当てる。advance: 割り当て後に選択を次のキーへ移すか（設定で ON にしたときだけ） */
+async function assign(row, col, code, { advance = false } = {}) {
   if (!state.dev) return;
-  if (code === QK_BOOT && !(await ensureUnlocked('QK_BOOT（ブートローダー）キーを割り当てる'))) return;
+  if (code === QK_BOOT && !(await ensureUnlocked(t('unlock.why.boot')))) return;
   const i = idx(state.layer, row, col);
   const old = state.keymap[i];
   state.keymap[i] = code;
@@ -402,7 +546,7 @@ async function assign(row, col, code, { advance = true } = {}) {
   } catch (e) {
     state.keymap[i] = old;
     renderKeyboard(); renderInspector();
-    toast('書き込みに失敗しました: ' + e.message, true);
+    toast(t('err.write', { msg: e.message }), true);
     return;
   }
   if (advance) selectNext();
@@ -410,10 +554,10 @@ async function assign(row, col, code, { advance = true } = {}) {
 
 async function swap(r1, c1, r2, c2) {
   const a = codeAt(r1, c1), b = codeAt(r2, c2);
-  await assign(r1, c1, b, { advance: false });
-  await assign(r2, c2, a, { advance: false });
+  await assign(r1, c1, b);
+  await assign(r2, c2, a);
   select(r2, c2);
-  toast('キーを入れ替えました');
+  toast(t('swapped'));
 }
 
 function applyExpr() {
@@ -421,7 +565,7 @@ function applyExpr() {
   const input = $('#inspExpr');
   try {
     const code = KC.parse(input.value);
-    assign(state.sel.row, state.sel.col, code, { advance: false });
+    assign(state.sel.row, state.sel.col, code);
   } catch (e) {
     input.classList.add('error');
     $('#inspHint').textContent = e.message;
@@ -429,12 +573,14 @@ function applyExpr() {
   }
 }
 
+/** パレットから割り当て（選択は動かさない。設定で「次のキーへ移す」を ON にした場合のみ移動） */
+function assignFromPalette(code) {
+  if (!state.sel) { toast(t('selectFirst')); return; }
+  assign(state.sel.row, state.sel.col, code, { advance: !!settings.advance });
+}
+
 /* ================= パレット ================= */
-const TABS = [
-  ['basic', '基本'], ['shifted', '記号'], ['fn', 'F・移動'], ['mod', '修飾キー'],
-  ['layer', 'レイヤー'], ['builder', 'Mod-Tap / Layer-Tap'], ['jis', '日本語'],
-  ['numpad', 'テンキー'], ['media', 'メディア・マウス'], ['special', '特殊'],
-];
+const TABS = ['basic', 'shifted', 'fn', 'mod', 'layer', 'builder', 'jis', 'numpad', 'media', 'special'];
 
 function paletteButton(code, opts = {}) {
   const d = describe(code);
@@ -443,12 +589,10 @@ function paletteButton(code, opts = {}) {
   b.textContent = opts.label || d.main || '✕';
   if (opts.small || d.sub) { const s = document.createElement('small'); s.textContent = opts.small || d.sub; b.appendChild(s); }
   b.title = (opts.title || d.title ? (opts.title || d.title) + '\n' : '') + d.expr;
+  b.dataset.code = code;
   b.draggable = true;
   b.addEventListener('dragstart', e => { e.dataTransfer.setData('text/x-kc', String(code)); e.dataTransfer.effectAllowed = 'copy'; });
-  b.addEventListener('click', () => {
-    if (!state.sel) { toast('先に画面上のキーをクリックして選択してください'); return; }
-    assign(state.sel.row, state.sel.col, code);
-  });
+  b.addEventListener('click', () => assignFromPalette(code));
   return b;
 }
 
@@ -463,15 +607,19 @@ function group(title, codes, opts) {
   return g;
 }
 const codesOf = cat => KC.listByCat(cat).map(e => e.code);
+const isFKey = c => (c >= 0x3a && c <= 0x45) || (c >= 0x68 && c <= 0x73);
+/** Fn キー（MO）: レイヤー 1 以降。押している間だけそのレイヤーになる */
+const fnKeys = () => Array.from({ length: Math.max(0, state.layers - 1) }, (_, i) => KC.LAYER_FN.MO + i + 1);
 
 function renderPalette() {
   const tabs = $('#paletteTabs');
   tabs.innerHTML = '';
-  for (const [id, name] of TABS) {
+  for (const id of TABS) {
     const b = document.createElement('button');
-    b.textContent = name;
+    b.textContent = t('tab.' + id);
+    b.dataset.tab = id;
     b.className = id === state.tab ? 'active' : '';
-    b.onclick = () => { state.tab = id; renderPalette(); };
+    b.onclick = () => { state.tab = id; closePicker(); renderPalette(); };
     tabs.appendChild(b);
   }
   const body = $('#paletteBody');
@@ -480,191 +628,371 @@ function renderPalette() {
   switch (state.tab) {
     case 'basic': {
       const all = codesOf('basic');
-      add(group('文字', all.filter(c => c >= 0x04 && c <= 0x1d)));
-      add(group('数字', all.filter(c => c >= 0x1e && c <= 0x27)));
-      add(group('記号・編集', all.filter(c => c >= 0x28)));
-      add(group('特別', [{ code: 0x01, small: '透過' }, { code: 0x00, label: '✕', small: '無効' }]));
+      add(group(t('g.letters'), all.filter(c => c >= 0x04 && c <= 0x1d)));
+      add(group(t('g.numbers'), all.filter(c => c >= 0x1e && c <= 0x27)));
+      add(group(t('g.symbols'), all.filter(c => c >= 0x28)));
+      const row = document.createElement('div');
+      row.className = 'pal-row';
+      if (state.layers > 1) row.appendChild(group(t('g.fnkeys'), fnKeys()));
+      row.appendChild(group(t('g.special'), [{ code: 0x01, small: t('small.trns') }, { code: 0x00, label: '✕', small: t('small.none') }]));
+      add(row);
       break;
     }
-    case 'shifted': add(group('Shift 付き記号（US 配列基準）', codesOf('shifted'))); break;
+    case 'shifted': add(group(t('g.shifted'), codesOf('shifted'))); break;
     case 'fn': {
       const fn = codesOf('fn');
-      add(group('ファンクション', fn.filter(c => (c >= 0x3a && c <= 0x45) || (c >= 0x68 && c <= 0x73))));
-      add(group('移動・編集', fn.filter(c => !((c >= 0x3a && c <= 0x45) || (c >= 0x68 && c <= 0x73)))));
+      add(group(t('g.function'), fn.filter(isFKey)));
+      add(group(t('g.nav'), fn.filter(c => !isFKey(c))));
       break;
     }
     case 'mod': {
-      add(group('修飾キー', codesOf('mod')));
-      add(group('ワンショット修飾（次の1打だけ有効）', [0x01, 0x02, 0x04, 0x08, 0x11, 0x12, 0x14, 0x18].map(m => 0x52a0 | m)));
-      add(group('よく使う組み合わせ', ['LCTL(KC_C)', 'LCTL(KC_V)', 'LCTL(KC_X)', 'LCTL(KC_Z)', 'LCTL(KC_Y)', 'LGUI(KC_C)', 'LGUI(KC_V)', 'LALT(KC_TAB)', 'LCTL(LSFT(KC_TAB))', 'LCTL(KC_TAB)'].map(KC.parse)));
+      add(group(t('g.mods'), codesOf('mod')));
+      add(group(t('g.osm'), [0x01, 0x02, 0x04, 0x08, 0x11, 0x12, 0x14, 0x18].map(m => 0x52a0 | m)));
+      add(group(t('g.combos'), ['LCTL(KC_C)', 'LCTL(KC_V)', 'LCTL(KC_X)', 'LCTL(KC_Z)', 'LCTL(KC_Y)', 'LGUI(KC_C)', 'LGUI(KC_V)', 'LALT(KC_TAB)', 'LCTL(LSFT(KC_TAB))', 'LCTL(KC_TAB)'].map(KC.parse)));
       break;
     }
     case 'layer': {
       for (const fn of ['MO', 'TG', 'TO', 'TT', 'OSL', 'DF']) {
         const codes = [];
         for (let l = 0; l < state.layers; l++) codes.push(KC.LAYER_FN[fn] + l);
-        add(group(`${fn} — ${KC.LAYER_FN_DESC[fn]}`, codes));
+        add(group(t('lf.' + fn), codes));
       }
       const p = document.createElement('p');
       p.className = 'muted';
-      p.textContent = '「長押しでレイヤー、タップで文字」にしたいときは「Mod-Tap / Layer-Tap」タブの Layer-Tap を使います。';
+      p.textContent = t('g.layerHint');
       add(p);
       break;
     }
     case 'builder': renderBuilder(body); break;
-    case 'jis': add(group('日本語入力・JIS 配列', codesOf('jis'))); break;
-    case 'numpad': add(group('テンキー', codesOf('numpad'))); break;
+    case 'jis': add(group(t('g.jis'), codesOf('jis'))); break;
+    case 'numpad': add(group(t('g.numpad'), codesOf('numpad'))); break;
     case 'media': {
-      add(group('メディア・システム', codesOf('media')));
-      add(group('マウス（ファームウェアで MOUSEKEY_ENABLE が必要）', codesOf('mouse')));
+      add(group(t('g.media'), codesOf('media')));
+      add(group(t('g.mouse'), codesOf('mouse')));
       break;
     }
     case 'special': {
-      add(group('特殊キー', codesOf('special')));
-      add(group('VIA マクロ', Array.from({ length: 16 }, (_, i) => 0x7700 + i)));
+      add(group(t('g.specialKeys'), codesOf('special')));
+      add(group(t('g.macros'), Array.from({ length: 16 }, (_, i) => 0x7700 + i)));
       const ck = state.def && Array.isArray(state.def.customKeycodes) ? state.def.customKeycodes.length : 0;
-      add(group(ck ? 'このキーボード独自のキー' : 'キーボード独自キー (QK_KB_n)', Array.from({ length: ck || 8 }, (_, i) => 0x7e00 + i)));
+      add(group(t(ck ? 'g.custom' : 'g.customGeneric'), Array.from({ length: ck || 8 }, (_, i) => 0x7e00 + i)));
       break;
     }
   }
 }
 
-/* ---- Mod-Tap / Layer-Tap ビルダー ---- */
-const builder = { mods: { ctl: false, sft: true, alt: false, gui: false }, right: false, tap: 0x04, layer: 1, wrapTap: 0x06 };
+/* ================= 選択ポップアップ（ドロップダウン／ドロップアップ） ================= */
+/*
+ * 選べるものをすべてタイル状に並べたポップアップ。
+ * 下に十分な余白がなければ上向き（ドロップアップ）に開く。
+ */
+let picker = null;
 
-function buildMods() {
-  const m = builder.mods;
-  const bits = (m.ctl ? 1 : 0) | (m.sft ? 2 : 0) | (m.alt ? 4 : 0) | (m.gui ? 8 : 0);
-  return bits ? bits | (builder.right ? 0x10 : 0) : 0;
+function closePicker() {
+  if (!picker) return;
+  picker.el.remove();
+  picker.anchor.classList.remove('open');
+  document.removeEventListener('mousedown', picker.onDown, true);
+  document.removeEventListener('keydown', picker.onKey, true);
+  window.removeEventListener('resize', picker.onResize);
+  picker = null;
 }
 
-function keySelect(value, onChange) {
-  const sel = document.createElement('select');
-  const groups = { basic: '基本', fn: 'F・移動', jis: '日本語', mod: '修飾', numpad: 'テンキー', media: 'メディア', mouse: 'マウス' };
-  for (const [cat, name] of Object.entries(groups)) {
-    const og = document.createElement('optgroup');
-    og.label = name;
-    for (const e of KC.listByCat(cat)) {
-      if (e.code <= 1 || e.code > 0xff) continue;
-      og.appendChild(new Option(`${e.label.replace('\n', ' ')}  (${e.name})`, e.code));
+/**
+ * @param anchor  開いたボタン
+ * @param opts    { title, sections: [{ title, items: [{ value, main, sub, kind, search, title }] }], value, onPick }
+ */
+function openPicker(anchor, opts) {
+  if (picker && picker.anchor === anchor) { closePicker(); return; }
+  closePicker();
+  const el = document.createElement('div');
+  el.className = 'picker';
+  el.innerHTML = `<div class="picker-head"><b></b><input type="search" spellcheck="false"><button type="button" class="picker-x">✕</button></div><div class="picker-body"></div>`;
+  $('b', el).textContent = opts.title;
+  const search = $('input', el);
+  search.placeholder = t('pick.search');
+  $('.picker-x', el).onclick = closePicker;
+  const body = $('.picker-body', el);
+
+  const draw = q => {
+    body.innerHTML = '';
+    q = q.trim().toLowerCase();
+    let shown = 0;
+    for (const sec of opts.sections) {
+      const items = q ? sec.items.filter(it => (it.search || `${it.main} ${it.sub || ''}`).toLowerCase().includes(q)) : sec.items;
+      if (!items.length) continue;
+      const g = document.createElement('div');
+      g.className = 'pal-group';
+      if (sec.title) { const h = document.createElement('h4'); h.textContent = sec.title; g.appendChild(h); }
+      const box = document.createElement('div');
+      box.className = 'pal-keys';
+      for (const it of items) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `pk k-${it.kind || 'basic'}` + (String(it.value) === String(opts.value) ? ' cur' : '');
+        b.textContent = it.main || '✕';
+        if (it.sub) { const s = document.createElement('small'); s.textContent = it.sub; b.appendChild(s); }
+        if (it.title) b.title = it.title;
+        b.dataset.value = it.value;
+        b.onclick = () => { closePicker(); opts.onPick(it.value); };
+        box.appendChild(b);
+        shown++;
+      }
+      g.appendChild(box);
+      body.appendChild(g);
     }
-    sel.appendChild(og);
-  }
-  sel.value = value;
-  sel.onchange = () => onChange(+sel.value);
-  return sel;
+    if (!shown) body.innerHTML = `<p class="muted">${escapeHtml(t('pick.noMatch'))}</p>`;
+  };
+  draw('');
+  search.addEventListener('input', () => draw(search.value));
+  search.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { const first = $('.pk', body); if (first) first.click(); }
+  });
+
+  document.body.appendChild(el);
+  anchor.classList.add('open');
+  const place = () => {
+    const r = anchor.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight, gap = 6, margin = 10;
+    const w = Math.min(720, vw - margin * 2);
+    el.style.width = w + 'px';
+    el.style.left = Math.min(Math.max(margin, r.left), vw - w - margin) + 'px';
+    el.style.maxHeight = '';
+    el.style.top = el.style.bottom = '';
+    const natural = el.scrollHeight;
+    const below = vh - r.bottom - gap - margin, above = r.top - gap - margin;
+    const up = natural > below && above > below;
+    el.classList.toggle('up', up);
+    el.style.maxHeight = Math.max(160, up ? above : below) + 'px';
+    if (up) el.style.bottom = (vh - r.top + gap) + 'px';
+    else el.style.top = (r.bottom + gap) + 'px';
+  };
+  place();
+  const cur = $('.pk.cur', body);
+  if (cur) cur.scrollIntoView({ block: 'nearest' });
+  search.focus({ preventScroll: true });
+
+  picker = {
+    el, anchor,
+    onDown: e => { if (!el.contains(e.target) && !anchor.contains(e.target)) closePicker(); },
+    onKey: e => { if (e.key === 'Escape') { e.stopPropagation(); closePicker(); } },
+    onResize: () => closePicker(),
+  };
+  document.addEventListener('mousedown', picker.onDown, true);
+  document.addEventListener('keydown', picker.onKey, true);
+  window.addEventListener('resize', picker.onResize);
+}
+
+/** 選択ボタン（押すとポップアップが開く） */
+function pickButton(role, content, onOpen) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'pick-btn';
+  b.dataset.role = role;
+  b.append(content);
+  const arrow = document.createElement('span');
+  arrow.className = 'pick-arrow';
+  arrow.textContent = '▾';
+  b.appendChild(arrow);
+  b.onclick = () => onOpen(b);
+  return b;
+}
+
+/* ---- 選択肢の一覧 ---- */
+const MOD_LEFT = [0x01, 0x02, 0x04, 0x08];
+const MOD_RIGHT = [0x11, 0x12, 0x14, 0x18];
+const MOD_COMBOS = [0x03, 0x05, 0x06, 0x09, 0x0a, 0x0c, 0x0e, 0x0d, 0x0b, 0x07, 0x0f];
+
+function modItem(m) {
+  const label = KC.modsLabel(m);
+  return { value: 'm:' + m, main: label.replace(/\+/g, '+\n'), sub: '', kind: 'mod', search: `${label} ${KC.modsExpr(m)}`, title: KC.modsExpr(m) };
+}
+function modSections(prefix = 'm:') {
+  const fix = it => Object.assign(it, { value: prefix + it.value.slice(2) });
+  return [
+    { title: t('pick.modsL'), items: MOD_LEFT.map(modItem).map(fix) },
+    { title: t('pick.modsR'), items: MOD_RIGHT.map(modItem).map(fix) },
+    { title: t('pick.combos'), items: MOD_COMBOS.map(modItem).map(fix) },
+  ];
+}
+function layerSection() {
+  const n = Math.min(16, state.layers);
+  return {
+    title: t('pick.layers'),
+    items: Array.from({ length: n }, (_, l) => ({ value: 'l:' + l, main: 'Fn', sub: `L${l}`, kind: 'layer', search: `fn layer L${l} ${l}` })),
+  };
+}
+
+/** タップに使えるキー（基本キー = 0x00〜0xFF）を種類ごとに */
+function keySections() {
+  const item = e => { const d = describe(e.code); return { value: e.code, main: d.main, sub: d.sub, kind: d.kind, search: `${d.main} ${e.name}`, title: e.name }; };
+  const basic = e => e.code >= 0x04 && e.code <= 0xff;
+  const cat = c => KC.listByCat(c).filter(basic);
+  const b = cat('basic');
+  const fn = cat('fn');
+  return [
+    { title: t('g.letters'), items: b.filter(e => e.code <= 0x1d).map(item) },
+    { title: t('g.numbers'), items: b.filter(e => e.code >= 0x1e && e.code <= 0x27).map(item) },
+    { title: t('g.symbols'), items: b.filter(e => e.code >= 0x28).map(item) },
+    { title: t('g.function'), items: fn.filter(e => isFKey(e.code)).map(item) },
+    { title: t('g.nav'), items: fn.filter(e => !isFKey(e.code)).map(item) },
+    { title: t('g.mods'), items: cat('mod').map(item) },
+    { title: t('g.jis'), items: cat('jis').map(item) },
+    { title: t('g.numpad'), items: cat('numpad').map(item) },
+    { title: t('g.media'), items: cat('media').map(item) },
+    { title: t('g.mouse'), items: cat('mouse').map(item) },
+    { title: t('g.special'), items: [{ value: 0, main: '✕', sub: t('small.none'), kind: 'none', search: 'KC_NO none 無効', title: 'KC_NO' }] },
+  ].filter(s => s.items.length);
+}
+
+/* ---- 長押し・タップ ビルダー ---- */
+const builder = { hold: 'm:1', tap: 0x04, comboMods: 0x01, comboKey: 0x06, osm: 0x02 };
+
+function holdTapCode() {
+  const [type, v] = builder.hold.split(':');
+  if (type === 'm') return 0x2000 | (+v << 8) | builder.tap;
+  if (type === 'l') return 0x4000 | (+v << 8) | builder.tap;
+  return builder.tap;
+}
+const comboCode = () => (builder.comboMods << 8) | builder.comboKey;
+const osmCode = () => 0x52a0 | builder.osm;
+
+function holdContent() {
+  const [type, v] = builder.hold.split(':');
+  const box = document.createElement('span');
+  box.className = 'pick-label';
+  if (type === 'm') box.innerHTML = `<b>${escapeHtml(KC.modsLabel(+v))}</b><small>Mod-Tap</small>`;
+  else if (type === 'l') box.innerHTML = `<b>Fn ・ Layer ${+v}</b><small>Layer-Tap</small>`;
+  else box.innerHTML = `<b>${escapeHtml(t('b.holdNone'))}</b>`;
+  return box;
+}
+function keyContent(code) {
+  const d = describe(code);
+  const box = document.createElement('span');
+  box.className = 'pick-label';
+  box.innerHTML = `<b>${escapeHtml((d.main || '✕').replace('\n', ' '))}</b><small>${escapeHtml(d.expr)}</small>`;
+  return box;
+}
+function modsContent(m) {
+  const box = document.createElement('span');
+  box.className = 'pick-label';
+  box.innerHTML = `<b>${escapeHtml(KC.modsLabel(m))}</b><small>${escapeHtml(KC.modsExpr(m))}</small>`;
+  return box;
 }
 
 function renderBuilder(body) {
   const wrap = document.createElement('div');
   wrap.className = 'builder';
-  const modRow = () => {
-    const row = document.createElement('div');
-    row.className = 'row';
-    row.innerHTML = '<span>修飾</span>';
-    for (const [k, name] of [['ctl', 'Ctrl'], ['sft', 'Shift'], ['alt', 'Alt'], ['gui', 'GUI / ⌘']]) {
-      const l = document.createElement('label');
-      l.className = 'chip';
-      l.innerHTML = `<input type="checkbox" ${builder.mods[k] ? 'checked' : ''}><span>${name}</span>`;
-      l.querySelector('input').onchange = e => { builder.mods[k] = e.target.checked; refresh(); };
-      row.appendChild(l);
-    }
-    const side = document.createElement('label');
-    side.className = 'chip';
-    side.innerHTML = `<input type="checkbox" ${builder.right ? 'checked' : ''}><span>右側の修飾</span>`;
-    side.querySelector('input').onchange = e => { builder.right = e.target.checked; refresh(); };
-    row.appendChild(side);
-    return row;
-  };
-  const tapRow = (label, key) => {
-    const row = document.createElement('div');
-    row.className = 'row';
-    row.innerHTML = `<span>${label}</span>`;
-    row.appendChild(keySelect(builder[key], v => { builder[key] = v; refresh(); }));
-    row.querySelector('select').dataset.role = key;
-    return row;
-  };
-  const applyRow = (getCode, previewId) => {
-    const row = document.createElement('div');
-    row.className = 'row';
-    const btn = document.createElement('button');
-    btn.className = 'primary';
-    btn.textContent = '選択中のキーに適用';
-    btn.onclick = () => {
-      if (!state.sel) { toast('先に画面上のキーをクリックして選択してください'); return; }
-      const c = getCode();
-      if (c == null) { toast('修飾キーを1つ以上選んでください', true); return; }
-      assign(state.sel.row, state.sel.col, c, { advance: false });
-    };
-    const pv = document.createElement('span');
-    pv.className = 'preview';
-    pv.id = previewId;
-    row.append(btn, pv);
-    // プレビューをドラッグしてキーにドロップすることもできる
-    pv.draggable = true;
-    pv.addEventListener('dragstart', e => { const c = getCode(); if (c != null) e.dataTransfer.setData('text/x-kc', String(c)); });
-    return row;
-  };
 
-  const mtCode = () => { const m = buildMods(); return m ? 0x2000 | (m << 8) | builder.tap : null; };
-  const ltCode = () => 0x4000 | (builder.layer << 8) | builder.tap;
-  const wrapCode = () => { const m = buildMods(); return m ? (m << 8) | builder.wrapTap : null; };
-  const osmCode = () => { const m = buildMods(); return m ? 0x52a0 | m : null; };
+  // 長押し・タップ（Mod-Tap / Layer-Tap）
+  const main = card('b.th.title', 'b.th.desc', 'main-card');
+  const holdBtn = pickButton('hold', holdContent(), a => openPicker(a, {
+    title: t('pick.title.hold'),
+    value: builder.hold,
+    sections: [
+      { title: '', items: [{ value: 'none', main: t('b.holdNone'), kind: 'none', search: 'none なし' }] },
+      ...modSections(),
+      layerSection(),
+    ],
+    onPick: v => { builder.hold = v; renderPalette(); },
+  }));
+  const tapBtn = pickButton('tap', keyContent(builder.tap), a => openPicker(a, {
+    title: t('pick.title.tap'), value: builder.tap, sections: keySections(),
+    onPick: v => { builder.tap = +v; renderPalette(); },
+  }));
+  main.append(
+    fieldRow('b.hold', holdBtn, 'hold'),
+    fieldRow('b.tap', tapBtn, 'tap'),
+    applyRow(holdTapCode, 'pvHT'),
+  );
 
-  // Mod-Tap
-  const fsMt = document.createElement('fieldset');
-  fsMt.innerHTML = '<legend>Mod-Tap <small>長押し＝修飾キー ／ タップ＝通常キー</small></legend>';
-  fsMt.append(modRow(), tapRow('タップ', 'tap'), applyRow(mtCode, 'pvMt'));
+  // 修飾 ＋ キー
+  const combo = card('b.combo.title', 'b.combo.desc');
+  combo.append(
+    fieldRow('b.mods', pickButton('comboMods', modsContent(builder.comboMods), a => openPicker(a, {
+      title: t('pick.title.mods'), value: 'm:' + builder.comboMods, sections: modSections(),
+      onPick: v => { builder.comboMods = +v.slice(2); renderPalette(); },
+    }))),
+    fieldRow('b.key', pickButton('comboKey', keyContent(builder.comboKey), a => openPicker(a, {
+      title: t('pick.title.key'), value: builder.comboKey, sections: keySections().filter(s => s.items[0].value !== 0),
+      onPick: v => { builder.comboKey = +v; renderPalette(); },
+    }))),
+    applyRow(comboCode, 'pvCombo'),
+  );
 
-  // Layer-Tap
-  const fsLt = document.createElement('fieldset');
-  fsLt.innerHTML = '<legend>Layer-Tap <small>長押し＝レイヤー切替 ／ タップ＝通常キー</small></legend>';
-  const lrow = document.createElement('div');
-  lrow.className = 'row';
-  lrow.innerHTML = '<span>レイヤー</span>';
-  const lsel = document.createElement('select');
-  for (let l = 0; l < Math.min(16, state.layers); l++) lsel.add(new Option(`Layer ${l}`, l));
-  lsel.value = Math.min(builder.layer, state.layers - 1);
-  lsel.onchange = () => { builder.layer = +lsel.value; refresh(); };
-  lrow.appendChild(lsel);
-  fsLt.append(lrow, tapRow('タップ', 'tap'), applyRow(ltCode, 'pvLt'));
+  // ワンショット修飾
+  const osm = card('b.osm.title', 'b.osm.desc');
+  osm.append(
+    fieldRow('b.mods', pickButton('osm', modsContent(builder.osm), a => openPicker(a, {
+      title: t('pick.title.mods'), value: 'm:' + builder.osm, sections: modSections(),
+      onPick: v => { builder.osm = +v.slice(2); renderPalette(); },
+    }))),
+    applyRow(osmCode, 'pvOsm'),
+  );
 
-  // 修飾 + キー
-  const fsWrap = document.createElement('fieldset');
-  fsWrap.innerHTML = '<legend>修飾 + キー <small>1打で Ctrl+C などを送信（修飾は Mod-Tap 欄と共通）</small></legend>';
-  fsWrap.append(tapRow('キー', 'wrapTap'), applyRow(wrapCode, 'pvWrap'));
-
-  // One-Shot
-  const fsOsm = document.createElement('fieldset');
-  fsOsm.innerHTML = '<legend>One-Shot 修飾 <small>押して離すと次の1打だけ修飾（修飾は Mod-Tap 欄と共通）</small></legend>';
-  fsOsm.append(applyRow(osmCode, 'pvOsm'));
-
-  wrap.append(fsMt, fsLt, fsWrap, fsOsm);
+  const side = document.createElement('div');
+  side.className = 'builder-side';
+  side.append(combo, osm);
+  wrap.append(main, side);
   body.appendChild(wrap);
   const tip = document.createElement('p');
-  tip.className = 'muted';
-  tip.innerHTML = 'ヒント: キーを選択すると、そのキーの文字がタップキーに自動で入ります。長押し判定の時間はファームウェアの <code>TAPPING_TERM</code>（config.h）で決まります。';
+  tip.className = 'muted builder-tip';
+  tip.innerHTML = t('b.tip');
   body.appendChild(tip);
 
-  function refresh() {
-    const show = (id, c) => { const el = document.getElementById(id); if (el) el.textContent = c == null ? '（修飾キーを選択）' : describe(c).expr; };
-    show('pvMt', mtCode()); show('pvLt', ltCode()); show('pvWrap', wrapCode()); show('pvOsm', osmCode());
-    $$('select[data-role="tap"]', body).forEach(s => { s.value = builder.tap; });
+  function card(titleKey, descKey, cls = '') {
+    const c = document.createElement('section');
+    c.className = 'b-card ' + cls;
+    c.innerHTML = `<h3>${escapeHtml(t(titleKey))}</h3><p class="muted">${escapeHtml(t(descKey))}</p>`;
+    return c;
   }
-  refresh();
+  function fieldRow(labelKey, control, cls = '') {
+    const row = document.createElement('div');
+    row.className = 'b-row ' + cls;
+    const l = document.createElement('span');
+    l.className = 'b-label';
+    l.textContent = t(labelKey);
+    row.append(l, control);
+    return row;
+  }
+  function applyRow(getCode, id) {
+    const row = document.createElement('div');
+    row.className = 'b-apply';
+    const code = getCode();
+    const pv = miniCap(code, 'preview-cap');
+    pv.id = id;
+    pv.title = describe(code).expr;
+    pv.draggable = true;
+    pv.addEventListener('dragstart', e => { e.dataTransfer.setData('text/x-kc', String(getCode())); e.dataTransfer.effectAllowed = 'copy'; });
+    const expr = document.createElement('code');
+    expr.className = 'preview';
+    expr.textContent = describe(code).expr;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'primary';
+    btn.textContent = t('b.apply');
+    btn.disabled = !state.sel;
+    btn.onclick = () => {
+      if (!state.sel) { toast(t('selectFirst')); return; }
+      assign(state.sel.row, state.sel.col, getCode());
+    };
+    row.append(pv, expr, btn);
+    return row;
+  }
 }
 
-/** 選択したキーの「元の文字」をビルダーのタップキーへ反映 */
+/** 選択したキーの今の設定を、ビルダーに読み込む */
 function syncBuilderFromSelection() {
-  if (!state.sel) return;
-  const c = codeAt(state.sel.row, state.sel.col);
-  let base = null;
-  if (c >= 0x04 && c <= 0xff) base = c;
-  else if (c >= 0x0100 && c <= 0x4fff) base = c & 0xff;
-  if (base == null || base < 0x04) return;
-  builder.tap = base;
-  builder.wrapTap = base;
-  if (state.tab === 'builder') renderPalette();
+  if (state.sel) {
+    const c = codeAt(state.sel.row, state.sel.col);
+    if (c >= 0x2000 && c <= 0x3fff) { builder.hold = 'm:' + ((c >> 8) & 0x1f); builder.tap = c & 0xff; }
+    else if (c >= 0x4000 && c <= 0x4fff) { builder.hold = 'l:' + ((c >> 8) & 0x0f); builder.tap = c & 0xff; }
+    else if (c >= 0x04 && c <= 0xff) { builder.tap = c; builder.comboKey = c; }
+    else if (c >= 0x0100 && c <= 0x1fff) { builder.comboMods = (c >> 8) & 0x1f; builder.comboKey = c & 0xff; }
+    else if ((c & 0xffe0) === 0x52a0) builder.osm = c & 0x1f;
+    if (builder.hold.startsWith('l:') && +builder.hold.slice(2) >= state.layers) builder.hold = 'l:' + (state.layers - 1);
+  }
+  if (state.tab === 'builder' && state.def) renderPalette();
 }
 
 /* ================= Vial のロック解除 ================= */
@@ -686,16 +1014,16 @@ async function ensureUnlocked(why) {
 function runUnlock(keys, why) {
   if (unlockSession) return unlockSession.promise;
   const dlg = $('#unlockDialog');
-  $('#unlockWhy').textContent = `${why}には、キーボードのロック解除が必要です。`;
+  $('#unlockWhy').textContent = t('unlock.why', { why });
   const names = keys.map(k => {
     const d = describe(codeAt(k.row, k.col, 0));
-    return `${(d.main || '').replace('\n', ' ') || '(無)'}（行${k.row}/列${k.col}）`;
+    return t('unlock.keyName', { label: (d.main || '').replace('\n', ' ') || t('insp.empty'), row: k.row, col: k.col });
   });
-  $('#unlockKeys').textContent = names.length ? names.join(' ＋ ') : '（ファームウェアで指定されたキー）';
+  $('#unlockKeys').textContent = names.length ? names.join(' ＋ ') : t('unlock.fwKeys');
   $('#unlockBar').style.width = '0%';
-  $('#unlockState').textContent = '光っているキーを同時に押し続けてください…';
+  $('#unlockState').textContent = t('unlock.hold');
   for (const k of keys) { const el = $(`.key[data-pos="${k.row},${k.col}"]`); el && el.classList.add('unlock-key'); }
-  if (state.layer !== 0 && keys.length) toast('ロック解除のキーは Layer 0 の位置で表示しています');
+  if (state.layer !== 0 && keys.length) toast(t('unlock.layer0'));
 
   let resolve;
   const promise = new Promise(r => { resolve = r; });
@@ -708,14 +1036,14 @@ function runUnlock(keys, why) {
       let max = 0;
       while (s.active) {
         const st = await state.dev.unlockPoll();
-        if (st.unlocked) { closeUnlock(true); toast('ロックを解除しました'); return; }
+        if (st.unlocked) { closeUnlock(true); toast(t('unlock.done')); return; }
         max = Math.max(max, st.counter);
         if (max) $('#unlockBar').style.width = Math.round((1 - st.counter / max) * 100) + '%';
-        if (max && st.counter < max) $('#unlockState').textContent = 'そのまま押し続けてください…';
+        if (max && st.counter < max) $('#unlockState').textContent = t('unlock.keep');
         await sleep(100);
       }
     } catch (e) {
-      if (s.active) { toast('ロック解除に失敗しました: ' + e.message, true); closeUnlock(false); }
+      if (s.active) { toast(t('unlock.failed', { msg: e.message }), true); closeUnlock(false); }
     }
   })();
   return promise;
@@ -738,7 +1066,7 @@ async function startTester() {
   if (!state.dev || testerRunning) return;
   state.tester = true;
   testerRunning = true;
-  if (state.dev.isMock) toast('デモでは PC のキーボードを押すと対応するキーが光ります');
+  if (state.dev.isMock) toast(t('tester.demo'));
   let failures = 0;
   while (state.tester && state.dev) {
     try {
@@ -746,7 +1074,7 @@ async function startTester() {
       updatePressed(new Set(list));
       failures = 0;
     } catch (e) {
-      if (++failures > 3) { toast('キーテストに対応していないファームウェアのようです: ' + e.message, true); break; }
+      if (++failures > 3) { toast(t('err.tester', { msg: e.message }), true); break; }
     }
     await sleep(35);
   }
@@ -754,7 +1082,7 @@ async function startTester() {
   state.tester = false;
   $('#chkTester').checked = false;
   updatePressed(new Set());
-  renderKeyboard();
+  if (state.def) renderKeyboard();
 }
 function stopTester() { state.tester = false; }
 function updatePressed(set) {
@@ -841,20 +1169,20 @@ async function importKeymap() {
   if (!text) return;
   try {
     const data = JSON.parse(text);
-    if (!Array.isArray(data.layers)) throw new Error('layers がありません');
+    if (!Array.isArray(data.layers)) throw new Error(t('err.noLayers'));
     const codes = state.keymap.slice();
     data.layers.slice(0, state.layers).forEach((rows, l) => rows.slice(0, state.rows).forEach((row, r) => row.slice(0, state.cols).forEach((e, c) => {
       codes[idx(l, r, c)] = typeof e === 'number' ? e : KC.parse(e);
     })));
-    if (!confirm('読み込んだキーマップをキーボードへ書き込みます。よろしいですか？')) return;
-    if (codes.some((c, i) => c === QK_BOOT && state.keymap[i] !== QK_BOOT) && !(await ensureUnlocked('QK_BOOT を含むキーマップを書き込む'))) return;
-    progress(0, '書き込み中…');
-    await state.dev.writeKeymap(codes, p => progress(p, '書き込み中…'));
+    if (!confirm(t('confirm.import'))) return;
+    if (codes.some((c, i) => c === QK_BOOT && state.keymap[i] !== QK_BOOT) && !(await ensureUnlocked(t('unlock.why.import')))) return;
+    progress(0, t('progress.writing'));
+    await state.dev.writeKeymap(codes, p => progress(p, t('progress.writing')));
     state.keymap = codes;
     renderKeyboard(); renderInspector();
-    toast('キーマップを書き込みました');
+    toast(t('imported'));
   } catch (e) {
-    toast('読み込みに失敗しました: ' + e.message, true);
+    toast(t('err.import', { msg: e.message }), true);
   } finally { progress(null); }
 }
 
@@ -879,19 +1207,19 @@ function exportKeymapC() {
   lines.push('};');
   const text = lines.join('\n');
   navigator.clipboard.writeText(text).then(
-    () => toast('keymap.c 形式でクリップボードにコピーしました'),
-    () => { console.log(text); toast('コピーできませんでした（コンソールに出力しました）', true); },
+    () => toast(t('copiedC')),
+    () => { console.log(text); toast(t('err.copy'), true); },
   );
 }
 
 async function resetKeymap() {
-  if (!confirm('キーマップをファームウェアの初期状態に戻します。よろしいですか？')) return;
+  if (!confirm(t('confirm.reset'))) return;
   try {
     await state.dev.resetKeymap();
     state.keymap = await state.dev.readKeymap(state.layers, state.rows, state.cols);
     renderKeyboard(); renderInspector();
-    toast('初期状態に戻しました');
-  } catch (e) { toast('失敗しました: ' + e.message, true); }
+    toast(t('resetDone'));
+  } catch (e) { toast(t('err.generic', { msg: e.message }), true); }
 }
 
 /* ================= イベント ================= */
@@ -904,8 +1232,7 @@ function bindUI() {
     const a = e.target.dataset.action;
     if (!a) return;
     $('#menuList').hidden = true;
-    const needDev = ['export', 'import', 'exportC', 'reset', 'forgetDef', 'loadDef', 'disconnect'];
-    if (needDev.includes(a) && !(state.dev && state.def)) { toast('キーボードが接続されていません'); return; }
+    if (!(state.dev && state.def)) { toast(t('err.noDevice')); return; }
     if (a === 'export') exportKeymap();
     if (a === 'import') importKeymap();
     if (a === 'exportC') exportKeymapC();
@@ -913,25 +1240,38 @@ function bindUI() {
     if (a === 'disconnect') disconnect();
     if (a === 'forgetDef') {
       localStorage.removeItem('kmdef:' + devKey(state.dev.vendorId, state.dev.productId));
-      toast('保存済みの配列定義を削除しました（次回接続時に再度読み込みます）');
+      toast(t('forgotDef'));
     }
     if (a === 'loadDef') {
-      const t = await pickFile();
-      if (!t) return;
-      try { const def = validateDefinition(JSON.parse(t)); saveDefinition(def); await loadDefinition(def); }
-      catch (err) { toast('読み込めませんでした: ' + err.message, true); }
+      const txt = await pickFile();
+      if (!txt) return;
+      try { const def = validateDefinition(JSON.parse(txt)); saveDefinition(def); await loadDefinition(def); }
+      catch (err) { toast(t('err.load', { msg: err.message }), true); }
     }
   });
+
+  // 設定
+  $('#btnSettings').onclick = () => { renderSettings(); $('#setDialog').showModal(); };
+  $('#setLang').onchange = e => setLanguage(e.target.value);
+  $('#setDim').oninput = e => { settings.dim = +e.target.value; saveSettings(); applyWallpaper(); };
+  $('#setAdvance').onchange = e => { settings.advance = e.target.checked; saveSettings(); };
+  $('#wpPick').onclick = () => $('#imageInput').click();
+  $('#wpRemove').onclick = () => {
+    try { localStorage.removeItem('kmwallpaper'); } catch (_) {}
+    if (settings.wallpaper === 'custom') settings.wallpaper = 'default';
+    saveSettings(); applyWallpaper(); renderSettings();
+  };
+  $('#imageInput').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) setCustomImage(f); };
 
   $('#inspApply').onclick = applyExpr;
   $('#unlockCancel').onclick = () => closeUnlock(false);
   $('#inspExpr').addEventListener('keydown', e => { if (e.key === 'Enter') applyExpr(); e.stopPropagation(); });
-  $('#inspTrns').onclick = () => state.sel && assign(state.sel.row, state.sel.col, 0x01, { advance: false });
-  $('#inspNone').onclick = () => state.sel && assign(state.sel.row, state.sel.col, 0x00, { advance: false });
+  $('#inspTrns').onclick = () => state.sel && assign(state.sel.row, state.sel.col, 0x01);
+  $('#inspNone').onclick = () => state.sel && assign(state.sel.row, state.sel.col, 0x00);
 
   $('#chkTester').onchange = async e => {
     if (e.target.checked) {
-      if (!(await ensureUnlocked('キーテストを使う'))) { e.target.checked = false; return; }
+      if (!(await ensureUnlocked(t('unlock.why.tester')))) { e.target.checked = false; return; }
       state.tested.clear(); startTester();
     }
     else stopTester();
@@ -939,10 +1279,10 @@ function bindUI() {
 
   document.addEventListener('keydown', e => {
     demoKey(e, true);
-    if (state.tester) return;
-    if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+    if (state.tester || picker) return;
+    if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || document.querySelector('dialog[open]:modal')) return;
     if (e.key === 'Escape') select(null);
-    if ((e.key === 'Delete' || e.key === 'Backspace') && state.sel) { e.preventDefault(); assign(state.sel.row, state.sel.col, 0x00, { advance: false }); }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && state.sel) { e.preventDefault(); assign(state.sel.row, state.sel.col, 0x00); }
   });
   document.addEventListener('keyup', e => demoKey(e, false));
 
@@ -950,22 +1290,17 @@ function bindUI() {
   if ('hid' in navigator) {
     navigator.hid.addEventListener('connect', e => {
       if (VIA.isViaDevice(e.device) && (!state.dev || state.dev.isMock)) {
-        toast(`${e.device.productName} が接続されました`);
+        toast(t('plugged', { name: e.device.productName }));
         connect(new ViaDevice(e.device));
       }
     });
     navigator.hid.addEventListener('disconnect', e => {
       if (state.dev && !state.dev.isMock && state.dev.hid === e.device) {
         disconnect(true);
-        toast(`${e.device.productName} が取り外されました`);
+        toast(t('unplugged', { name: e.device.productName }));
       }
     });
-    $('#hidSupport').textContent = IS_DESKTOP
-      ? '※ キーボードを挿すと自動で認識します。認識しないときは「キーボードを接続」を押してください。'
-      : '※ 初回だけブラウザの許可が必要です。許可したキーボードは次回から挿すだけで自動認識されます。';
-    if (IS_DESKTOP) $('#stepConnect').innerHTML = 'キーボードを挿すと自動で認識されます（複数あるときは「キーボードを接続」から選択）';
   } else {
-    $('#hidSupport').innerHTML = '⚠ このブラウザは WebHID に対応していません。<b>Chrome / Edge（PC版）</b>で開いてください。デモは利用できます。';
     $('#btnConnect').disabled = true;
   }
 }
@@ -976,6 +1311,8 @@ async function autoConnect() {
   if (devices.length) await connect(new ViaDevice(devices[0]));
 }
 
+if (window.desktop && window.desktop.setLanguage) window.desktop.setLanguage(I18N.lang);
 bindUI();
-setStatus();
+applyWallpaper();
+applyTexts();
 autoConnect();

@@ -19,12 +19,15 @@ Pro Micro（ATmega32U4）などで作った QMK キーボードのキーマッ�
 |---|---|
 | 自動認識 | USB に挿すだけで接続（デスクトップ版は許可操作も不要、ブラウザ版は初回のみ許可）。<br>**Vial** のキーボードは配列データをキーボード自身から読み込むので、初めて挿す機種でもすぐ表示。VIA のキーボードは VID/PID で機種を判別し、保存済みの配列を表示 |
 | 配列表示 | VIA 形式の配列定義（KLE 形式）を描画。分割・回転した親指キー、レイアウトオプションにも対応 |
-| マウスで編集 | ① キーをクリック → ② パレットのキーをクリック（次のキーへ自動で移動）<br>パレットからキーへドラッグ＆ドロップ／キー同士をドラッグで入れ替え |
-| Mod-Tap など | Mod-Tap（`LCTL_T(KC_A)` など）、Layer-Tap（`LT(1, KC_SPC)`）、修飾＋キー（`LCTL(KC_C)`）、One-Shot、MO/TG/TO/TT/OSL/DF |
+| マウスで編集 | ① キーをクリック → ② パレットのキーをクリック（選択はそのキーのまま。設定で「次のキーへ移す」も選べます）<br>パレットからキーへドラッグ＆ドロップ／キー同士をドラッグで入れ替え<br>選択中のキーは色・光・「選択中」ラベルで強調表示 |
+| 長押し・タップ | 「長押し・タップ」タブで、**長押し**（なし／Ctrl・Shift などの修飾キー／Fn レイヤー）と**タップ**（すべての基本キー）を一覧ポップアップから選ぶだけで Mod-Tap（`LCTL_T(KC_A)`）・Layer-Tap（`LT(1, KC_SPC)`）を作成。検索もできます。修飾＋キー（`LCTL(KC_C)`）、One-Shot も同様 |
+| Fn キー | 「基本」タブと「レイヤー・Fn」タブから Fn キー（`MO(n)`）を選択可能。ほかに TG/TO/TT/OSL/DF |
 | 直接入力 | `LT(2, KC_ENT)` や `MT(MOD_LCTL | MOD_LSFT, KC_ESC)` のような QMK 表記で入力可能 |
 | キーテスト | 押したキーが画面で光る（配線やマトリクスの確認用） |
 | 保存 | キーマップの JSON 書き出し／読み込み、QMK `keymap.c` 形式でコピー |
 | デモ | 実機なしで仮想キーボードを使って操作を試せる |
+| 言語 | 日本語 / English（⚙ 設定から切り替え） |
+| 背景 | 標準・かわいい・歯車・メカの 4 種類と、好きな画像（16:9 / 1920×1080 推奨。自動で切り抜き）から選択。画面の配色も背景に合わせて変わります |
 
 変更はその場でキーボードの EEPROM に書き込まれ、抜き差ししても保持されます（書き込みボタンは不要）。
 
@@ -233,18 +236,20 @@ VIA のキーボードの場合、USB からわかるのは VID/PID とマトリ
 
 ```
 electron/main.js    デスクトップ版の本体（ウィンドウ作成、HID の許可、機器選択ダイアログ）
-electron/preload.js デスクトップ版であることを画面に伝える
+electron/preload.js デスクトップ版であることと、言語設定を本体に伝える
 build/icon.png      アプリアイコン（build/icon.svg から作成）
 package.json        Electron / electron-builder の設定
 .github/workflows/  3 OS 分のビルド設定（GitHub Actions）
 index.html          画面
 css/style.css       見た目
+js/i18n.js          画面の文言（日本語 / English）
 js/keycodes.js      QMK キーコード表、QMK表記 ⇔ 16bit値 の変換（Mod-Tap 等のビット構造）
 js/kle.js           KLE 形式の配列データ解析（回転・レイアウトオプション対応）
 js/via.js           WebHID + VIA / Vial プロトコル通信、デモ用の仮想キーボード
 js/vendor/          同梱ライブラリ（Vial の配列定義を展開する xz-decompress）
 js/app.js           画面の描画と操作
 definitions/        配列定義 JSON の置き場（任意）
+assets/wallpapers/  背景画像（かわいい・歯車・メカ。1920×1080 の SVG）
 ```
 
 ### キーコードのビット構造（QMK 0.19 以降）

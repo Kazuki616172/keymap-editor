@@ -8,8 +8,13 @@ const KC = (() => {
   const byCode = new Map(); // code -> {code, name, label, cat}
   const byName = new Map(); // NAME -> code
 
-  function add(code, name, label, cat, aliases = []) {
-    if (!byCode.has(code)) byCode.set(code, { code, name, label, cat });
+  let lang = 'ja';
+  // 翻訳（i18n.js が読み込まれていればそれを使い、なければ日本語の既定文）
+  const tr = (key, vars, ja) => (typeof I18N !== 'undefined' ? I18N.t(key, vars)
+    : ja.replace(/\{(\w+)\}/g, (_, k) => (vars && k in vars ? vars[k] : '')));
+
+  function add(code, name, label, cat, aliases = [], labelEn) {
+    if (!byCode.has(code)) byCode.set(code, { code, name, label, labelEn, cat });
     byName.set(name, code);
     for (const a of aliases) byName.set(a, code);
   }
@@ -79,14 +84,14 @@ const KC = (() => {
 
   // 日本語 (JIS)
   [
-    [0x87, 'KC_INT1', 'ろ\n\\ _', ['KC_INTERNATIONAL_1', 'KC_RO']],
-    [0x88, 'KC_INT2', 'カナ\nひら', ['KC_INTERNATIONAL_2', 'KC_KANA']],
-    [0x89, 'KC_INT3', '¥ |', ['KC_INTERNATIONAL_3', 'KC_JYEN']],
-    [0x8a, 'KC_INT4', '変換', ['KC_INTERNATIONAL_4', 'KC_HENK']],
-    [0x8b, 'KC_INT5', '無変換', ['KC_INTERNATIONAL_5', 'KC_MHEN']],
-    [0x90, 'KC_LNG1', 'かな', ['KC_LANGUAGE_1', 'KC_LANG1']],
-    [0x91, 'KC_LNG2', '英数', ['KC_LANGUAGE_2', 'KC_LANG2']],
-  ].forEach(([c, n, l, a]) => add(c, n, l, 'jis', a));
+    [0x87, 'KC_INT1', 'ろ\n\\ _', ['KC_INTERNATIONAL_1', 'KC_RO'], 'Ro\n\\ _'],
+    [0x88, 'KC_INT2', 'カナ\nひら', ['KC_INTERNATIONAL_2', 'KC_KANA'], 'Kana\nHira'],
+    [0x89, 'KC_INT3', '¥ |', ['KC_INTERNATIONAL_3', 'KC_JYEN'], 'Yen |'],
+    [0x8a, 'KC_INT4', '変換', ['KC_INTERNATIONAL_4', 'KC_HENK'], 'Henkan'],
+    [0x8b, 'KC_INT5', '無変換', ['KC_INTERNATIONAL_5', 'KC_MHEN'], 'Muhen\nkan'],
+    [0x90, 'KC_LNG1', 'かな', ['KC_LANGUAGE_1', 'KC_LANG1'], 'Kana'],
+    [0x91, 'KC_LNG2', '英数', ['KC_LANGUAGE_2', 'KC_LANG2'], 'Eisu'],
+  ].forEach(([c, n, l, a, en]) => add(c, n, l, 'jis', a, en));
 
   // メディア・システム
   [
@@ -220,7 +225,8 @@ const KC = (() => {
   }
 
   const nameOf = k => (byCode.get(k) || {}).name || hex(k);
-  const labelOf = k => { const e = byCode.get(k); return e ? e.label : hex(k); };
+  const lbl = e => (lang === 'en' && e.labelEn ? e.labelEn : e.label);
+  const labelOf = k => { const e = byCode.get(k); return e ? lbl(e) : hex(k); };
   const hex = n => '0x' + n.toString(16).toUpperCase().padStart(4, '0');
 
   /** 16bit キーコード → { expr, main, sub, kind } */
@@ -229,7 +235,7 @@ const KC = (() => {
     const e = byCode.get(code);
     if (e) {
       const kind = code === 0 ? 'none' : code === 1 ? 'trns' : e.cat === 'mod' ? 'mod' : e.cat === 'special' ? 'special' : 'basic';
-      return { expr: e.name, main: e.label, sub: '', kind };
+      return { expr: e.name, main: lbl(e), sub: '', kind };
     }
     const k = code & 0xff;
     if (code >= 0x0100 && code <= 0x1fff) {
@@ -256,6 +262,7 @@ const KC = (() => {
     for (const [fn, base] of Object.entries(LAYER_FN)) {
       if (code >= base && code < base + 0x20) {
         const l = code - base;
+        if (fn === 'MO') return { expr: `MO(${l})`, main: 'Fn', sub: `L${l}`, kind: 'layer' };
         return { expr: `${fn}(${l})`, main: `${fn} ${l}`, sub: '', kind: 'layer' };
       }
     }
@@ -269,7 +276,7 @@ const KC = (() => {
   /** QMK 表記 → 16bit キーコード（失敗時は Error を投げる） */
   function parse(str) {
     const src = String(str).trim();
-    if (!src) throw new Error('キーコードが空です');
+    if (!src) throw new Error(tr('kc.empty', null, 'キーコードが空です'));
     const toks = [];
     const re = /\s*(0x[0-9a-fA-F]+|\d+|[A-Za-z_][A-Za-z0-9_]*|[(),|])/y;
     let pos = 0;
@@ -278,7 +285,7 @@ const KC = (() => {
       const m = re.exec(src);
       if (!m) {
         if (/^\s+$/.test(src.slice(pos))) break;
-        throw new Error(`解釈できない文字: "${src.slice(pos).trim()[0]}"`);
+        throw new Error(tr('kc.badChar', { c: src.slice(pos).trim()[0] }, '解釈できない文字: "{c}"'));
       }
       toks.push(m[1]);
       pos = re.lastIndex;
@@ -286,7 +293,7 @@ const KC = (() => {
     let i = 0;
     const peek = () => toks[i];
     const next = () => toks[i++];
-    const expect = t => { if (next() !== t) throw new Error(`"${t}" が必要です`); };
+    const expect = tok => { if (next() !== tok) throw new Error(tr('kc.need', { t: tok }, '"{t}" が必要です')); };
 
     function value() {
       let v = atom();
@@ -295,7 +302,7 @@ const KC = (() => {
     }
     function atom() {
       const t = next();
-      if (t == null) throw new Error('式が途中で終わっています');
+      if (t == null) throw new Error(tr('kc.eof', null, '式が途中で終わっています'));
       if (/^0x/i.test(t)) return parseInt(t, 16);
       if (/^\d+$/.test(t)) return parseInt(t, 10);
       const up = t.toUpperCase();
@@ -316,23 +323,23 @@ const KC = (() => {
       if ((m = /^QK_MACRO_(\d+)$/.exec(up))) return 0x7700 + Number(m[1]);
       if ((m = /^QK_KB_(\d+)$/.exec(up))) return 0x7e00 + Number(m[1]);
       if ((m = /^QK_USER_(\d+)$/.exec(up))) return 0x7e40 + Number(m[1]);
-      throw new Error(`不明なキーコード: ${t}`);
+      throw new Error(tr('kc.unknown', { t }, '不明なキーコード: {t}'));
     }
     function argc(name, args, n) {
-      if (args.length !== n) throw new Error(`${name}() の引数は ${n} 個です`);
+      if (args.length !== n) throw new Error(tr('kc.argc', { name, n }, '{name}() の引数は {n} 個です'));
     }
     function basic(name, kc) {
-      if (kc > 0xff) throw new Error(`${name} のタップキーには基本キー（A〜Z、数字、Enter など）しか使えません`);
+      if (kc > 0xff) throw new Error(tr('kc.basicOnly', { name }, '{name} のタップキーには基本キー（A〜Z、数字、Enter など）しか使えません'));
       return kc;
     }
     function call(name, args) {
       if (name in LAYER_FN) { argc(name, args, 1); return LAYER_FN[name] + (args[0] & 0x1f); }
-      if (name === 'LT') { argc(name, args, 2); if (args[0] > 15) throw new Error('LT のレイヤーは 0〜15 です'); return 0x4000 | (args[0] << 8) | basic(name, args[1]); }
+      if (name === 'LT') { argc(name, args, 2); if (args[0] > 15) throw new Error(tr('kc.ltLayer', null, 'LT のレイヤーは 0〜15 です')); return 0x4000 | (args[0] << 8) | basic(name, args[1]); }
       if (name === 'MT') { argc(name, args, 2); return 0x2000 | ((args[0] & 0x1f) << 8) | basic(name, args[1]); }
       if (name in MT_ALIAS) { argc(name, args, 1); return 0x2000 | (MT_ALIAS[name] << 8) | basic(name, args[0]); }
       if (name in WRAP) {
         argc(name, args, 1);
-        if (args[0] > 0x1fff) throw new Error(`${name}() には基本キーを指定してください`);
+        if (args[0] > 0x1fff) throw new Error(tr('kc.wrapBasic', { name }, '{name}() には基本キーを指定してください'));
         return args[0] | (WRAP[name] << 8);
       }
       if (name === 'OSM') { argc(name, args, 1); return 0x52a0 | (args[0] & 0x1f); }
@@ -340,11 +347,11 @@ const KC = (() => {
       if (name === 'TD') { argc(name, args, 1); return 0x5700 | (args[0] & 0xff); }
       if (name === 'MACRO') { argc(name, args, 1); return 0x7700 + (args[0] & 0x7f); }
       if (name === 'CUSTOM') { argc(name, args, 1); return 0x7e00 + (args[0] & 0x3f); }
-      throw new Error(`不明な関数: ${name}()`);
+      throw new Error(tr('kc.unknownFn', { name }, '不明な関数: {name}()'));
     }
     const v = value();
-    if (i < toks.length) throw new Error(`余分な記述があります: ${toks.slice(i).join(' ')}`);
-    if (v < 0 || v > 0xffff) throw new Error('キーコードの範囲外です');
+    if (i < toks.length) throw new Error(tr('kc.extra', { rest: toks.slice(i).join(' ') }, '余分な記述があります: {rest}'));
+    if (v < 0 || v > 0xffff) throw new Error(tr('kc.range', null, 'キーコードの範囲外です'));
     return v;
   }
 
@@ -354,6 +361,8 @@ const KC = (() => {
 
   return {
     describe, parse, listByCat, modsExpr, modsLabel, hex,
+    setLang: l => { lang = l; },
+    labelFor: e => lbl(e),
     LAYER_FN, LAYER_FN_DESC, MT_NAME, labelOf, nameOf,
     basicList: () => [...byCode.values()].filter(e => e.code <= 0xff && e.code > 1),
   };
