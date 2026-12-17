@@ -1,14 +1,20 @@
 # Windows / macOS / Linux 版をそれぞれの OS 上でビルドする。
-# コードを push すると自動で動く（「Actions」タブから手動実行も可）。
-# できたファイルは実行結果ページの「Artifacts」からダウンロードできる。
+# - コードを push すると自動で動く（「Actions」タブから手動実行も可）。
+#   できたファイルは実行結果ページの「Artifacts」から取れる（90 日で消える）。
+# - GitHub で Release を作成（公開）すると、ビルドしたファイルをその Release に添付する。
+#   Release のファイルは期限なしで残る。
 name: Build desktop app
 
 on:
   workflow_dispatch:
   push:
     branches: ['**']
-    tags: ['v*']
     paths-ignore: ['**.md', 'screenshot.png']
+  release:
+    types: [published]
+
+permissions:
+  contents: write   # Release へのファイル添付に必要
 
 jobs:
   build:
@@ -35,3 +41,12 @@ jobs:
             dist/*.dmg
             dist/*.AppImage
           if-no-files-found: error
+      - name: Release にファイルを添付
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=(dist/*.exe dist/*.dmg dist/*.AppImage)
+          gh release upload "${{ github.event.release.tag_name }}" "${files[@]}" --clobber --repo "${{ github.repository }}"

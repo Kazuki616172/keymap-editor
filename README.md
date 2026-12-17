@@ -32,6 +32,8 @@ Pro Micro（ATmega32U4）などで作った QMK キーボードのキーマッ�
 
 ### 使う
 
+**ダウンロード**：[Releases ページ](https://github.com/Kazuki616172/keymap-editor/releases/latest) から、使う OS のファイルを取ってください（期限なしで置いてあります）。
+
 | OS | ファイル | 使い方 |
 |---|---|---|
 | Windows | `Keymap Editor-Setup-x.y.z.exe` | インストーラー。スタートメニューに登録されます |
@@ -67,8 +69,12 @@ npm run dist
 - Windows のインストーラー（Setup.exe）を Mac / Linux で作るには Wine が必要です（Portable.exe は不要）。
 - macOS 版（.dmg）は Mac 上でしか作れません。
 
-**3 OS 分をまとめて作る（GitHub Actions）**：このフォルダを GitHub に置くと、`.github/workflows/build.yml` により
-「Actions」タブ → 「Build desktop app」→「Run workflow」で Windows・macOS・Linux 版が自動でビルドされ、結果ページの「Artifacts」からダウンロードできます（`v1.0.0` のようなタグを push しても動きます）。
+**3 OS 分をまとめて作る（GitHub Actions）**：`.github/workflows/build.yml` により、push するたびに Windows・macOS・Linux 版が自動でビルドされ、
+実行結果ページの「Artifacts」からダウンロードできます（こちらは 90 日で消えます）。
+
+**新しいバージョンを公開する**：`package.json` の `version` を上げて `main` に取り込んだあと、GitHub の「Releases」→「Draft a new release」で
+`v1.2.0` のようなタグを付けて公開（Publish release）します。自動でビルドが走り、3 OS 分のファイルがその Release に添付されます（期限なし）。
+Mac 版がビルド用マシンの混雑で止まったときは、Actions の実行結果から「Re-run failed jobs」でやり直すと、添付も行われます。
 
 ## ブラウザ版の起動方法
 
